@@ -11,7 +11,9 @@ FROM python:3.13-slim-trixie
 LABEL org.opencontainers.image.title="Doorbell" \
       org.opencontainers.image.description="Rings Google Cast speakers from a webhook, then puts them back as they were" \
       org.opencontainers.image.licenses="MIT"
-RUN groupadd --gid 1000 app \
+# The app never needs pip, and the packages bundled inside it would only add weaknesses to the image
+RUN python -m pip uninstall --yes --root-user-action=ignore pip \
+ && groupadd --gid 1000 app \
  && useradd --uid 1000 --gid app --no-create-home --home-dir /app --shell /usr/sbin/nologin app \
  && install -d -o app -g app /app/data
 ENV PATH="/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=5000 DATA_DIR=/app/data
