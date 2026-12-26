@@ -173,7 +173,7 @@ That file contains your webhook token, so keep it private.
 ### Dependencies
 
 `requirements.in` names the packages the app needs. `requirements.txt` holds the exact versions with their checksums, and is made from
-it. Dependabot proposes updates every week, and CI tests and scans each one. To do it yourself, with Python 3.13:
+it. Dependabot proposes updates every week, and CI tests and scans each one. To do it yourself, with Python 3.15:
 
 ```sh
 pip install pip-tools
