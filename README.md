@@ -56,7 +56,7 @@ You need:
 ```sh
 git clone https://github.com/TRENX-TB/Unifi-doorbell-GH.git
 cd Unifi-doorbell-GH
-cp .env.example .env        # then set at least TZ and UI_PASSWORD
+cp .env.example .env        # then set at least TZ and APP_PASSWORD
 docker compose up --build -d
 ```
 
@@ -141,9 +141,10 @@ Everything is optional. Compose reads these from `.env`; [`.env.example`](.env.e
 | --- | --- | --- |
 | `TZ` | `Etc/UTC` | Time zone for quiet hours and the log |
 | `PORT` | `5000` | Port of the control panel and the webhook, above 1023 |
-| `UI_PASSWORD` | none | Password for the control panel; any user name works. Recommended |
-| `ALLOWED_HOSTS` | none | Host names the control panel answers to, separated by commas. IP addresses and local names always work |
-| `TRUSTED_PROXY` | none | Address of your reverse proxy, whose `X-Forwarded-*` headers are then believed |
+| `APP_PASSWORD`, `APP_USERNAME` | none, `admin` | Ask for a login to open the control panel. Recommended |
+| `ALLOWED_HOSTS` | none | Host names the control panel answers to, separated by commas (`*` = any). IP addresses and local names always work |
+| `TRUST_PROXY` | `0` | How many reverse proxies stand in front of it |
+| `TRUSTED_PROXY` | none | Stricter: the address of your reverse proxy, so that only its `X-Forwarded-*` headers are believed |
 | `FRAME_ANCESTORS` | `self` | Who may embed the control panel: `self`, `none` or a list of addresses |
 | `DATA_DIR` | `/app/data` in Docker, else `data` next to `main.py` | Folder for settings and sounds. `compose.yaml` sets it |
 
@@ -165,18 +166,19 @@ Everything is optional. Compose reads these from `.env`; [`.env.example`](.env.e
 
 ## Security
 
-Doorbell is made for a home network. **Don't put it directly on the internet.**
+Doorbell is made for a home network. Out of the box **anyone on that network can use it**, as with the button at the door.
 
-- Set `UI_PASSWORD` and a webhook token. Neither is on by default, and the log reminds you.
-- `/doorbell`, `/sounds/`, `/doorbell.mp3`, `/health` and the icons stay open even with a password, because speakers and doorbells can't
-  log in.
-- The app speaks plain HTTP, so the password and the token can be read on the way. For access from outside, use a VPN, or a reverse
-  proxy with HTTPS. Let the proxy send `Strict-Transport-Security`, and set `ALLOWED_HOSTS` and `TRUSTED_PROXY`. Keep `HOST_IP` a local
-  address, since speakers can't always reach the proxy.
-- Already built in: a check against requests from other websites, a content security policy, limits on password guesses and request
-  rates, and a container without root rights or a writable system.
+- **Ask for a password:** set `APP_PASSWORD`. The browser then asks for it, with the name in `APP_USERNAME` (`admin`). After 10 wrong
+  tries an address is locked out for 5 minutes.
+- **Protect the webhook:** set a token under **Settings → Webhook**. The webhook, the sounds and `/health` stay open even with a
+  password, because doorbells and speakers can't log in.
+- **From outside your home**, use a VPN, or a reverse proxy with HTTPS and a login. Don't forward the port to the internet.
+- **Behind a reverse proxy**, put the name you open it at in `ALLOWED_HOSTS` and set `TRUST_PROXY=1`. An unknown name is refused,
+  because a website could otherwise point its own name at your server. Keep the host IP a local address, since speakers can't always
+  reach the proxy.
+- **Your webhook token** is kept in `settings.json`, unencrypted. Keep that file, and backups of it, to yourself.
 
-Found a weakness? See [SECURITY.md](SECURITY.md). Please don't open a public issue for it.
+[SECURITY.md](SECURITY.md) has the details, and how to report a problem.
 
 ## Updating
 

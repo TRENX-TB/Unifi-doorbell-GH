@@ -1923,7 +1923,7 @@ function fillSettings() {
   setText($('#srv-version'), S.version);
   const up = S.uptime; setText($('#srv-uptime'), up < 3600 ? Math.floor(up / 60) + ' min' : up < 86400 ? Math.floor(up / 3600) + ' h ' + Math.floor(up % 3600 / 60) + ' min' : Math.floor(up / 86400) + ' days');
   setText($('#srv-data'), S.data_dir);
-  setText($('#srv-foot'), (st.host_ip === 'auto' ? `Detected ${S.host_ip}. ` : '') + 'In Docker, map the data folder to a volume so settings and uploads survive updates.' + (S.ui_password ? '' : ' Set UI_PASSWORD to password-protect this page.'));
+  setText($('#srv-foot'), (st.host_ip === 'auto' ? `Detected ${S.host_ip}. ` : '') + 'In Docker, map the data folder to a volume so settings and uploads survive updates.' + (S.ui_password ? '' : ' Set APP_PASSWORD to password-protect this page.'));
 }
 
 async function saveSettings(patch, okMsg) {

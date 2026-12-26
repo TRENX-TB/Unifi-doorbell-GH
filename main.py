@@ -18,8 +18,9 @@ Speed and reliability:
 
 Everything you change in the UI is saved to DATA_DIR/settings.json.
 Environment variables only seed the first run, except PORT, DATA_DIR,
-UI_PASSWORD, ALLOWED_HOSTS, TRUSTED_PROXY and FRAME_ANCESTORS, which are read
-at every start. All of them are explained in .env.example.
+APP_PASSWORD, APP_USERNAME, ALLOWED_HOSTS, TRUST_PROXY, TRUSTED_PROXY and
+FRAME_ANCESTORS, which are read at every start. All of them are explained in
+.env.example.
 """
 
 import base64
@@ -67,7 +68,7 @@ from pychromecast.socket_client import (
     ConnectionStatusListener,
 )
 
-VERSION = "3.1"
+VERSION = "3.2"
 
 # ---------------------------------------------------------------------------
 # Environment (fixed at startup)
@@ -84,8 +85,9 @@ DATA_DIR = _env("DATA_DIR", os.path.join(BASE_DIR, "data"))   # map this to a vo
 SOUNDS_DIR = os.path.join(DATA_DIR, "sounds")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-UI_PASSWORD = _env("UI_PASSWORD", "")   # optional: protects the web UI + API (user name: anything)
-ALLOWED_HOSTS = {h.strip().casefold() for h in _env("ALLOWED_HOSTS", "").split(",") if h.strip()}   # extra names the UI may be opened under
+UI_PASSWORD = _env("APP_PASSWORD", "") or _env("UI_PASSWORD", "")   # optional: protects the web UI + API
+UI_USERNAME = _env("APP_USERNAME", "admin") if _env("APP_PASSWORD", "") else None   # None: UI_PASSWORD, the older setting, takes any name
+ALLOWED_HOSTS = {h.strip().casefold() for h in _env("ALLOWED_HOSTS", "").split(",") if h.strip()}   # extra names the UI may be opened under, * = any
 TRUSTED_PROXY = _env("TRUSTED_PROXY", "")   # address of a reverse proxy whose X-Forwarded-* headers may be believed
 FRAME_ANCESTORS = _env("FRAME_ANCESTORS", "self").strip("'")   # who may show the UI in a frame: self, none or addresses
 if FRAME_ANCESTORS in ("self", "none"):
@@ -1062,7 +1064,8 @@ bell = Doorbell()
 
 # speakers, webhooks and the home-screen icon fetch must work without the UI password
 OPEN_PATHS = ("/doorbell", "/sounds/", "/health", "/icons/", "/apple-touch-icon", "/manifest.webmanifest", "/favicon")
-LOCAL_NAMES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain")   # nobody can register these
+LOCAL_NAMES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain", ".ts.net")   # nobody else can point these here
+TRUST_PROXY = int(_env_num("TRUST_PROXY", 0, 0, 10))   # how many reverse proxies stand in front, whatever their address
 
 
 class RateLimit:
@@ -1097,7 +1100,7 @@ class RateLimit:
             return True
 
 
-wrong_passwords = RateLimit(10, 60)
+wrong_passwords = RateLimit(10, 300)
 wrong_tokens = RateLimit(10, 60)
 webhook_calls = RateLimit(120, 60)
 api_writes = RateLimit(300, 60)
@@ -1108,7 +1111,8 @@ def _bad(msg, code=400):
 
 
 def _too_many(limit):
-    resp = jsonify(error="Too many requests. Wait a minute and try again")
+    wait = "a minute" if limit.seconds <= 60 else f"{limit.seconds // 60} minutes"
+    resp = jsonify(error=f"{'Too many wrong passwords' if limit is wrong_passwords else 'Too many requests'}. Wait {wait} and try again")
     resp.status_code = 429
     resp.headers["Retry-After"] = str(limit.seconds)
     return resp
@@ -1118,10 +1122,10 @@ def _host_allowed():
     """Without a password, a website could point its own name at this server and use the UI through a visitor's browser
     (DNS rebinding). Addresses and local names can't be faked that way; other names need ALLOWED_HOSTS or a password."""
     try:
-        name = (urlsplit(f"//{request.host}").hostname or "").casefold()
+        name = (urlsplit(f"//{request.host}").hostname or "").casefold().rstrip(".")
     except ValueError:
         return False
-    return (_is_ip(name) or "." not in name or name.endswith(LOCAL_NAMES) or name in ALLOWED_HOSTS
+    return (_is_ip(name) or "." not in name or name.endswith(LOCAL_NAMES) or name in ALLOWED_HOSTS or "*" in ALLOWED_HOSTS
             or bool(UI_PASSWORD and not ALLOWED_HOSTS))
 
 
@@ -1131,12 +1135,18 @@ def _from_another_site():
     if site:
         return site not in ("same-origin", "none")
     origin = request.headers.get("Origin")
-    return bool(origin) and origin.partition("://")[2].casefold() != request.host.casefold()
+    if not origin:
+        return False
+    page = origin.partition("://")[2].casefold()
+    return page != request.host.casefold() and page.partition(":")[0] not in ALLOWED_HOSTS   # a proxy may pass on another Host
 
 
 def _password_ok():
     auth = request.authorization
-    return bool(auth and auth.password and _same_secret(auth.password, UI_PASSWORD))
+    if not (auth and auth.password):
+        return False
+    name_ok = UI_USERNAME is None or _same_secret(auth.username or "", UI_USERNAME)
+    return _same_secret(auth.password, UI_PASSWORD) and name_ok
 
 
 @app.before_request
@@ -1144,13 +1154,16 @@ def _guard():
     if request.path.startswith(OPEN_PATHS):
         return None
     if not _host_allowed():
-        return _bad("This address isn't allowed. Add it to ALLOWED_HOSTS, or set UI_PASSWORD", 403)
+        log.warning("Refused a request for %r: add it to ALLOWED_HOSTS if it is yours", request.host[:80])
+        return _bad("This address isn't allowed. Add it to ALLOWED_HOSTS, or set APP_PASSWORD", 403)
     if UI_PASSWORD:
         if wrong_passwords.full(request.remote_addr):
             return _too_many(wrong_passwords)
         if not _password_ok():
             if request.authorization:   # no password at all is just a browser that hasn't asked yet
                 wrong_passwords.hit(request.remote_addr)
+                if wrong_passwords.full(request.remote_addr):
+                    log.warning("Too many wrong passwords from %s: locked out for %d minutes", request.remote_addr, wrong_passwords.seconds // 60)
             return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="Doorbell", charset="UTF-8"'})
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         if _from_another_site():
@@ -1536,7 +1549,7 @@ def main():
     if not bell.store.data["token"]:
         log.info("No webhook token set: anyone on your network can ring /doorbell")
     if not UI_PASSWORD:
-        log.info("No UI_PASSWORD set: anyone on your network can open the control panel")
+        log.info("No APP_PASSWORD set: anyone on your network can open the control panel")
     bell.start()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
@@ -1544,9 +1557,11 @@ def main():
             from waitress import serve
             # a body is read in full before Flask sees it: leave room for the friendly "too big" message, not for gigabytes
             options = {"max_request_body_size": MAX_UPLOAD_MB * 4 * 1024 * 1024}
-            if TRUSTED_PROXY:
-                options.update(trusted_proxy=TRUSTED_PROXY, trusted_proxy_count=1, clear_untrusted_proxy_headers=True,
-                               trusted_proxy_headers={"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"})
+            if TRUSTED_PROXY or TRUST_PROXY:
+                # without the proxy's address anyone could send these headers, so then the Host check doesn't rely on them
+                headers = {"x-forwarded-for", "x-forwarded-proto"} | ({"x-forwarded-host"} if TRUSTED_PROXY else set())
+                options.update(trusted_proxy=TRUSTED_PROXY or "*", trusted_proxy_count=TRUST_PROXY or 1,
+                               clear_untrusted_proxy_headers=True, trusted_proxy_headers=headers)
             serve(app, host="0.0.0.0", port=PORT, threads=12, ident=None, **options)
         except ImportError:
             log.warning("waitress not installed, using Flask's built-in server")

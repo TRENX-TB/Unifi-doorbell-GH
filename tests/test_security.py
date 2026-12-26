@@ -17,6 +17,17 @@ def code(method, path, **kw): return getattr(c, method)(path, **kw).status_code
 auth = lambda pw: {'Authorization': 'Basic ' + base64.b64encode(('x:' + pw).encode()).decode()}
 mp3 = lambda name='a.mp3', size=1000: {'data': {'file': (io.BytesIO(b'x' * size), name)}, 'content_type': 'multipart/form-data'}
 
+# the login and proxy settings, as each combination of variables sets them
+import subprocess
+def env(**kw):
+    clean = {k: v for k, v in os.environ.items() if k not in ('APP_PASSWORD', 'APP_USERNAME', 'UI_PASSWORD', 'TRUST_PROXY', 'DATA_DIR')}
+    out = subprocess.run([sys.executable, '-c', 'import sys; sys.path[:0] = sys.argv[1:]; import sim; m = sim.boot([]); print("=", (m.UI_PASSWORD, m.UI_USERNAME, m.TRUST_PROXY))',
+                          os.path.dirname(os.path.abspath(__file__))], env={**clean, **kw}, capture_output=True, text=True)
+    return next((l[2:] for l in out.stdout.splitlines() if l.startswith('= ')), out.stderr[-300:])
+for want, kw in ((('', None, 0), {}), (('a', 'admin', 1), dict(APP_PASSWORD='a', TRUST_PROXY='1')), (('a', 'me', 0), dict(APP_PASSWORD='a', APP_USERNAME='me', TRUST_PROXY='yes')),
+                 (('b', None, 0), dict(UI_PASSWORD='b', APP_USERNAME='me')), (('a', 'admin', 0), dict(APP_PASSWORD='a', UI_PASSWORD='b'))):
+    got = env(**kw); check(f'environment {kw}', got == str(want), got)
+
 # first start
 s = bell.store.data
 check('a mistyped number in the environment falls back to the default', s['chime_volume'] == 0.8 and s['max_chime'] == 30, s)
@@ -42,6 +53,10 @@ check('a public name is refused (DNS rebinding)', host('evil.example') == 403 an
 check('speakers and webhooks are not affected', host('evil.example', '/doorbell') == 200 and host('evil.example', '/health') == 200)
 main.ALLOWED_HOSTS = {'bell.example'}
 check('ALLOWED_HOSTS adds a name', host('bell.example') == 200 and host('evil.example') == 403 and host('192.0.2.5') == 200)
+check('a page opened at a listed name may write when the proxy passes on another Host', code('post', '/api/pause', headers={'Origin': 'https://bell.example'}, **j) == 200
+      and code('post', '/api/pause', headers={'Origin': 'https://evil.example'}, **j) == 403)
+main.ALLOWED_HOSTS = {'*'}
+check('* allows any name, but no other website', host('any.example') == 200 and code('post', '/api/pause', headers={'Origin': 'https://evil.example'}, **j) == 403)
 main.ALLOWED_HOSTS = set(); main.UI_PASSWORD = 'pw'
 check('with a password any name reaches the login', host('bell.example') == 401)
 
@@ -53,6 +68,15 @@ check('also for the right one, from that client only', code('get', '/', headers=
 r = c.get('/health').get_json()
 check('health hides names and addresses without the password', r['speakers'][0]['target'] is None and 'Kitchen' not in str(r) and set(r['speakers'][0]) == {'name', 'target', 'enabled', 'online', 'busy'}, r)
 check('and shows them with it', c.get('/health', headers=auth('pw')).get_json()['speakers'][0]['target'] == '192.0.2.1')
+fresh(); now = [0.0]; real = main.time; main.time = type('T', (), {'monotonic': staticmethod(lambda: now[0])})
+for _ in range(10): code('get', '/', headers=auth('no'))
+now[0] = 299; still = code('get', '/', headers=auth('pw')); now[0] = 300; after = code('get', '/', headers=auth('pw')); main.time = real
+check('wrong passwords lock an address out for 5 minutes', (still, after) == (429, 200), (still, after))
+fresh(); main.UI_USERNAME = 'admin'
+login = lambda name, pw: {'Authorization': 'Basic ' + base64.b64encode(f'{name}:{pw}'.encode()).decode()}
+check('APP_PASSWORD needs the right name too', [code('get', '/', headers=login(*x)) for x in (('admin', 'pw'), ('x', 'pw'), ('admin', 'no'), ('', 'pw'))] == [200, 401, 401, 401])
+main.UI_USERNAME = None; fresh()
+check('the older UI_PASSWORD takes any name', code('get', '/', headers=login('whoever', 'pw')) == 200)
 main.UI_PASSWORD = ''; fresh(); bell.store.set('token', 'abc')
 check('wrong tokens are limited too', [code('get', '/doorbell?token=x') for _ in range(11)] == [401] * 10 + [429])
 bell.store.set('token', ''); fresh()
