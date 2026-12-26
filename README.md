@@ -1,12 +1,24 @@
 # Doorbell for UniFi and Google speakers
 
-Makes your **UniFi doorbell** ring on your Google Home, Nest and other Cast speakers. When somebody presses it, every speaker plays
-your chime, then goes back to exactly what it was doing: same music, same position, same volume.
+**Hear your UniFi doorbell on your Google Home and Nest speakers.**
 
-UniFi Protect calls it directly through a webhook, so there is nothing to install on your UniFi console. Other doorbells work too, and
-so does anything else that can call a web address, such as Home Assistant, a smart button or a script.
+Somebody presses the doorbell, and every Google speaker in the house plays a chime. So you hear the door in every room, with the
+speakers you already have, and without buying extra chimes.
 
-You control it from a web app with a **Liquid Glass** design in the style of iOS 27, which adapts to iPhone, iPad and desktop.
+This is the small Docker app that connects the two. It runs on your home server, such as Unraid or any other Linux machine:
+
+> UniFi doorbell → UniFi Protect → **this app** → your Google speakers
+
+1. Somebody presses your UniFi doorbell.
+2. UniFi Protect tells this app.
+3. The app plays your chime on all your speakers at once.
+4. The speakers go back to their old volume, and your music carries on.
+
+There is nothing to install on your UniFi console or on the speakers. No UniFi doorbell? Anything that can call a web address can ring
+it too, such as Home Assistant, a smart button or a script.
+
+You choose the speakers, the chime, the volume and the quiet hours in a web app. It has a **Liquid Glass** design in the style of iOS 27
+and adapts to iPhone, iPad and desktop.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/devices-dark.png">
@@ -16,7 +28,8 @@ You control it from a web app with a **Liquid Glass** design in the style of iOS
 ## Features
 
 - **Made for UniFi doorbells**: one alarm in UniFi Protect connects it, see [Connect your UniFi doorbell](#connect-your-unifi-doorbell)
-- **Rings every speaker at once** and resumes what was playing, at the volume it had
+- **Rings every speaker at once**, then puts the volume back and carries on with the music. Apps such as Spotify can't be restarted from
+  outside: they stay paused until you press play, or you can have the chime skip speakers that are using one
 - **Liquid Glass control panel** for iPhone, iPad and desktop, see [Design](#design)
 - **Everything in one place**: speakers, volumes, tests and an activity log
 - **Your own chimes**: upload sounds, and give a speaker its own chime and volume
