@@ -1,0 +1,49 @@
+# secrets and settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# what the app saves: settings, webhook token, uploaded sounds
+/data/
+settings.json*
+
+# personal sounds and backups
+*.mp3
+*.m4a
+*.aac
+*.wav
+*.ogg
+*.oga
+*.opus
+*.flac
+/Old/
+*.zip
+*.bak
+*.log
+
+# databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# editors and systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+compose.override.yaml

@@ -1,0 +1,31 @@
+# docker compose up --build -d      then open http://<this server>:5000
+services:
+  doorbell:
+    build: .
+    image: doorbell:local
+    container_name: doorbell
+    restart: unless-stopped
+    # Speakers are found by multicast and fetch the chime from this server, so the container shares the server's network.
+    # Needs Linux; for other systems see "Without host networking" in the README.
+    network_mode: host
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - doorbell-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  doorbell-data:

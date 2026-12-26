@@ -1,0 +1,9 @@
+# only what the image needs gets in
+*
+!main.py
+!requirements.txt
+!static/
+!LICENSE
+!THIRD_PARTY.md
+**/.DS_Store
+**/Thumbs.db

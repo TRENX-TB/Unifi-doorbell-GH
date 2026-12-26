@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"   # weekly: new weaknesses are found in old images
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Actions are pinned to a commit, because a tag can be moved to other code. Dependabot keeps them up to date.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build --pull -t doorbell:ci .
+
+      - name: Run the tests inside it
+        run: |
+          for t in tests/test_*.py; do
+            echo "::group::$t"
+            docker run --rm --network none --read-only --tmpfs /tmp -v "$PWD/tests:/tests:ro" -e DOORBELL_DIR=/app doorbell:ci python "/$t"
+            echo "::endgroup::"
+          done
+
+      - name: Start it the way compose.yaml does and wait until it is healthy
+        run: |
+          docker tag doorbell:ci doorbell:local
+          docker compose up -d --no-build
+          for _ in $(seq 30); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' doorbell)
+            [ "$state" = healthy ] && break
+            sleep 2
+          done
+          docker compose logs
+          [ "$state" = healthy ]
+          curl -fsS http://127.0.0.1:5000/health
+          docker compose down -v
+
+      - name: Scan it for known weaknesses
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: doorbell:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

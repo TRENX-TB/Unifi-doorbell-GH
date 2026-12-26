@@ -1,0 +1,5 @@
+# What the app needs. The exact versions are in requirements.txt, made from this file with:
+#   pip-compile --generate-hashes --strip-extras requirements.in
+flask
+pychromecast>=14,<15
+waitress
