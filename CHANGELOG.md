@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.1
+
+- Security tidy-up after the first code scan: only the app's own messages can reach the browser when something goes wrong, and file names
+  from outside are only compared with the files that are there. None of what the scan found could be abused in our tests.
+
 ## 3.3.0
 
 - **A setup page on the first start:** it finds your speakers, has a chime ready, and shows the address and the steps for UniFi Protect.

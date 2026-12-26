@@ -113,5 +113,17 @@ check('page: not in a frame elsewhere, no sniffing', "frame-ancestors 'self'" in
 check('answers with the token are not stored', c.get('/api/state').headers['Cache-Control'] == 'no-store')
 check('no website may read the API', 'Access-Control-Allow-Origin' not in c.get('/api/state', headers={'Origin': 'https://evil.example'}).headers)
 check('sounds go to speakers without extras', 'Content-Security-Policy' not in c.get('/sounds/x_y.mp3').headers and c.get('/sounds/x_y.mp3').headers['Accept-Ranges'] == 'bytes')
+for path in ('/icons/..%2f..%2fmain.py', '/icons/%2e%2e/index.html', '/sounds/..%2fsettings.json', '/sounds/%2e%2e%2fsettings.json'):
+    check(f'no file from outside its folder: {path}', c.get(path).status_code == 404)
+check('nor by a name in the settings', not any(main.bell.sounds.exists(n) for n in ('../settings.json', '/etc/passwd', '..\\x.wav', 'x\0.wav', 5, None)))
+check('an icon the folder lacks comes from the app', c.get('/icons/none.svg').mimetype == 'image/svg+xml')
+def broken(*a): raise ValueError('/secret/path line 12')
+real, main.bell.sounds.delete = main.bell.sounds.delete, broken
+real_patch, main.bell.store.data['sound'] = main.bell.store.data['sound'], 'other.mp3'
+for l in (main.api_writes, main.api_reads): l._hits.clear()
+r = c.delete('/api/sounds/x_y.mp3'); main.bell.sounds.delete = real; main.bell.store.data['sound'] = real_patch
+check('an unexpected error keeps its details to itself', r.status_code >= 400 and b'secret' not in r.data and b"can't use" in r.data, r.data)
+page = main.PageScripts(); page.feed('<SCRIPT >a<b</SCRIPT ><p onclick="x()"><script>c</script\n>'); page.close()
+check('every way to write a script tag is read', page.code == ['a<b', 'c'], page.code)
 print(f'\n{sum(results)}/{len(results)} passed')
 sys.exit(0 if all(results) else 1)

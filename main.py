@@ -54,6 +54,7 @@ import wave
 import zoneinfo
 from collections import deque
 from datetime import datetime
+from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
 
 from flask import Flask, Response, abort, jsonify, redirect, request, send_file, send_from_directory
@@ -77,7 +78,7 @@ from pychromecast.socket_client import (
     ConnectionStatusListener,
 )
 
-VERSION = "3.3.0"   # also the newest heading in CHANGELOG.md: that is what the update checker of others reads
+VERSION = "3.3.1"   # also the newest heading in CHANGELOG.md: that is what the update checker of others reads
 REPO = "TRENX-TB/Unifi-doorbell-GH"
 
 # ---------------------------------------------------------------------------
@@ -123,6 +124,13 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # ---------------------------------------------------------------------------
 # Logging (also kept in memory for the UI's live log)
 # ---------------------------------------------------------------------------
+
+class Refused(ValueError):
+    """Something the app says no to. `say` is a sentence for the user; the text of any other error never leaves the server."""
+    def __init__(self, say):
+        super().__init__(say)
+        self.say = say
+
 
 class MemoryLog(logging.Handler):
     def __init__(self, size=400):
@@ -253,7 +261,7 @@ class Store:
             with open(self.path, encoding="utf-8") as f:
                 saved = json.load(f)
             if not isinstance(saved, dict):
-                raise ValueError("not a list of settings")
+                raise Refused("not a list of settings")
         except FileNotFoundError:
             pass
         except (OSError, ValueError, RecursionError) as e:
@@ -347,7 +355,7 @@ def clean_target(value):
     """A speaker's address or name, as typed."""
     target = str(value or "").strip()
     if not target or len(target) > 100 or not target.isprintable():
-        raise ValueError("Enter an IP address or the speaker's name")
+        raise Refused("Enter an IP address or the speaker's name")
     return target
 
 
@@ -355,9 +363,9 @@ def _num(value, lo, hi, name):
     try:
         v = float(value)
     except (TypeError, ValueError, OverflowError):
-        raise ValueError(f"{name} must be a number") from None
+        raise Refused(f"{name} must be a number") from None
     if not lo <= v <= hi:
-        raise ValueError(f"{name} must be between {lo} and {hi}")
+        raise Refused(f"{name} must be between {lo} and {hi}")
     return v
 
 
@@ -375,11 +383,11 @@ def valid_zone(name):
     if name == "":
         return name
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+-]{1,30}(/[A-Za-z0-9_+-]{1,30}){0,2}", name):
-        raise ValueError("That isn't a time zone")
+        raise Refused("That isn't a time zone")
     try:
         zoneinfo.ZoneInfo(name)
     except (zoneinfo.ZoneInfoNotFoundError, OSError, ValueError):
-        raise ValueError("The server doesn't know that time zone") from None
+        raise Refused("The server doesn't know that time zone") from None
     return name
 
 
@@ -402,23 +410,23 @@ def validate_settings(patch, sounds):
     for key, value in patch.items():
         if key == "sound":
             if not sounds.exists(value):
-                raise ValueError("That sound doesn't exist")
+                raise Refused("That sound doesn't exist")
             out[key] = value
         elif key in NUMBER_SETTINGS:
             out[key] = _num(value, *NUMBER_SETTINGS[key])
         elif key == "other_apps":
             if value not in ("interrupt", "skip"):
-                raise ValueError("other_apps must be interrupt or skip")
+                raise Refused("other_apps must be interrupt or skip")
             out[key] = value
         elif key == "token":
             value = str(value or "").strip()
             if len(value) > 128 or not re.fullmatch(r"[A-Za-z0-9._~-]*", value):
-                raise ValueError("Token can only use letters, numbers and . _ ~ -")
+                raise Refused("Token can only use letters, numbers and . _ ~ -")
             out[key] = value
         elif key == "host_ip":
             value = str(value or "").strip()
             if value.lower() != "auto" and not _is_ip(value):
-                raise ValueError("Host IP must be an IP address or 'auto'")
+                raise Refused("Host IP must be an IP address or 'auto'")
             out[key] = value
         elif key == "timezone":
             out[key] = valid_zone(value)
@@ -431,17 +439,17 @@ def validate_settings(patch, sounds):
                     q[k] = bool(v)
                 elif k in ("start", "end"):
                     if not TIME_RE.match(str(v)):
-                        raise ValueError("Times must be HH:MM")
+                        raise Refused("Times must be HH:MM")
                     q[k] = v
                 elif k == "volume":
                     q[k] = _num(v, 0, 1, "Quiet volume")
                 elif k == "mode":
                     if v not in ("lower", "silent"):
-                        raise ValueError("mode must be lower or silent")
+                        raise Refused("mode must be lower or silent")
                     q[k] = v
             out[key] = q
         else:
-            raise ValueError(f"Unknown setting: {key}")
+            raise Refused(f"Unknown setting: {key}")
     return out
 
 
@@ -504,8 +512,7 @@ class Sounds:
         return os.path.join(self.dir, name)
 
     def exists(self, name):
-        path = self._path(name)
-        return bool(path and os.path.isfile(path))
+        return self._path(name) is not None and name in os.listdir(self.dir)
 
     def content_type(self, name):
         return AUDIO_TYPES.get(os.path.splitext(name)[1].lower(), "audio/mpeg")
@@ -555,16 +562,16 @@ class Sounds:
     def _add(self, filename, write):
         name = self.clean_name(filename)
         if not name:
-            raise ValueError("Use MP3, M4A, AAC, WAV, OGG or FLAC")
+            raise Refused("Use MP3, M4A, AAC, WAV, OGG or FLAC")
         path = os.path.join(self.dir, name)
         tmp = f"{path}.{secrets.token_hex(4)}.upload"
         try:
             write(tmp)
             size = os.path.getsize(tmp)
             if size < 256:
-                raise ValueError("That file is empty")
+                raise Refused("That file is empty")
             if size + sum(s["size"] for s in self.list() if s["name"] != name) > MAX_LIBRARY_MB * 1024 * 1024:
-                raise ValueError(f"The sounds library is full (max {MAX_LIBRARY_MB} MB). Delete a chime first")
+                raise Refused(f"The sounds library is full (max {MAX_LIBRARY_MB} MB). Delete a chime first")
             os.replace(tmp, path)
         finally:
             with contextlib.suppress(FileNotFoundError):
@@ -584,7 +591,7 @@ class Sounds:
     def delete(self, name):
         path = self._path(name)
         if not path or not os.path.isfile(path):
-            raise ValueError("Sound not found")
+            raise Refused("Sound not found")
         os.remove(path)
         with self._lock:
             self._cache.pop(name, None)
@@ -1105,11 +1112,11 @@ class Doorbell:
     def finish_setup(self, answers):
         """All of it is checked first and saved in one go, so a mistake leaves nothing half-stored."""
         if not self.setup_needed:
-            raise ValueError("The app is already set up")
+            raise Refused("The app is already set up")
         done = {"setup_done": True, "setup_again": False}
         if answers.get("cancel") is True:   # started again by mistake
             if not self.store.data["setup_again"]:
-                raise ValueError("Set the app up first")
+                raise Refused("Set the app up first")
             self.store.update(lambda d: d.update(done))
             return
         if answers.get("demo") is True:
@@ -1121,14 +1128,14 @@ class Doorbell:
 
         chosen = answers.get("speakers")
         if not isinstance(chosen, list) or not 1 <= len(chosen) <= 100:
-            raise ValueError("Add at least one speaker")
+            raise Refused("Add at least one speaker")
         targets = []
         for c in chosen:
             if not isinstance(c, dict):
-                raise ValueError("Add at least one speaker")
+                raise Refused("Add at least one speaker")
             target, name = clean_target(c.get("target")), c.get("name")
             if target.casefold() in (t.casefold() for t, _ in targets):
-                raise ValueError(f"{target} is in the list twice")
+                raise Refused(f"{target} is in the list twice")
             targets.append((target, name.strip()[:100] if isinstance(name, str) and name.strip().isprintable() else None))
         allowed = ("sound", "token", "host_ip", "timezone", "quiet")
         patch = validate_settings({k: answers[k] for k in allowed if k in answers}, self.sounds)
@@ -1283,7 +1290,7 @@ class Doorbell:
     def add_speaker(self, target):
         target = clean_target(target)
         if any(target.casefold() in (s["target"].casefold(), (s["name"] or "").casefold()) for s in self.configs):
-            raise ValueError("That speaker is already added")
+            raise Refused("That speaker is already added")
         new = _new_speaker("Demo", name=target) if self.demo else _new_speaker(target)
         self.edit_configs(lambda speakers: speakers.append(new))
         self.sync_speakers()
@@ -1300,7 +1307,7 @@ class Doorbell:
             clean["volume"] = None if patch["volume"] is None else _num(patch["volume"], 0, 1, "Volume")
         if "sound" in patch:
             if patch["sound"] is not None and not self.sounds.exists(patch["sound"]):
-                raise ValueError("That sound doesn't exist")
+                raise Refused("That sound doesn't exist")
             clean["sound"] = patch["sound"]
 
         def apply(speakers):
@@ -1521,7 +1528,7 @@ class Updates:
             while chunk := answer.read1(65536):
                 body += chunk
                 if len(body) > self.MAX_BYTES:
-                    raise ValueError("The answer was too long")
+                    raise Refused("The answer was too long")
                 if time.monotonic() > deadline:
                     raise TimeoutError
         return body.decode("utf-8", "replace")
@@ -1535,7 +1542,7 @@ class Updates:
                 text = self._read()
                 found = [(tuple(map(int, m.groups())), m.end()) for m in self.HEADING.finditer(text)]
                 if not found:
-                    raise ValueError("GitHub sent no version number")
+                    raise Refused("GitHub sent no version number")
                 self.latest, self.error = ".".join(map(str, max(found)[0])), None
                 self.notes = self._plain("\n\n".join(
                     ".".join(map(str, v)) + "\n" + re.split(r"^## ", text[end:], maxsplit=1, flags=re.M)[0].strip()
@@ -1544,8 +1551,10 @@ class Updates:
                 self.error = f"GitHub answered {e.code}"
             except (OSError, http.client.HTTPException):   # no network, no answer in time, a broken one
                 self.error = "Couldn't reach GitHub"
-            except ValueError as e:
-                self.error = str(e)
+            except Refused as e:
+                self.error = e.say
+            except ValueError:
+                self.error = "GitHub's answer made no sense"
             self.checked_at = time.time()
             return self.status()
 
@@ -1626,6 +1635,10 @@ api_writes = RateLimit(300, 60)
 api_reads = RateLimit(600, 60)
 costly_calls = RateLimit(30, 60)   # what makes the server do a lot
 COSTLY_PATHS = ("/api/setup", "/api/reset", "/api/backup", "/api/update/check")
+
+
+def _reason(error):
+    return error.say if isinstance(error, Refused) else "The app can't use that"
 
 
 def _bad(msg, code=400):
@@ -1797,6 +1810,25 @@ def health():
 _page_policy = (None, "")
 
 
+class PageScripts(HTMLParser):
+    """Collects what is inside each <script> of a page."""
+    def __init__(self):
+        super().__init__()
+        self.code, self._inside = [], False
+
+    def handle_starttag(self, tag, attrs):
+        self._inside = tag == "script"
+        if self._inside:
+            self.code.append("")
+
+    def handle_data(self, data):
+        if self._inside:
+            self.code[-1] += data
+
+    def handle_endtag(self, tag):
+        self._inside = False
+
+
 def _content_policy():
     """Only the page's own scripts may run: each <script> and on…="…" in index.html is allowed by its hash."""
     global _page_policy
@@ -1805,7 +1837,10 @@ def _content_policy():
     if _page_policy[0] != mtime:
         with open(path, encoding="utf-8") as f:   # reads \r\n as \n, as browsers do before hashing
             page = f.read()
-        code = re.findall(r"<script>(.*?)</script>", page, re.S)
+        reader = PageScripts()
+        reader.feed(page)
+        reader.close()
+        code = reader.code   # and every on…="…", also of the buttons that the scripts make
         code += [html.unescape(h) for h in re.findall(r'\son[a-z]+="([^"]*)"', page)]
         hashes = sorted({"'sha256-" + base64.b64encode(hashlib.sha256(c.encode()).digest()).decode() + "'" for c in code})
         _page_policy = (mtime, "; ".join([
@@ -1942,7 +1977,7 @@ _ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 @app.route("/icons/<path:name>")
 def icons(name):
     folder = os.path.join(STATIC_DIR, "icons")
-    if os.path.isfile(os.path.join(folder, os.path.basename(name))):
+    if os.path.isdir(folder) and os.path.basename(name) in os.listdir(folder):
         resp = send_from_directory(folder, os.path.basename(name))
     elif name.endswith(".svg"):
         resp = Response(_ICON_SVG, mimetype="image/svg+xml")
@@ -1998,7 +2033,7 @@ def api_settings():
     try:
         clean = validate_settings(body, bell.sounds)
     except ValueError as e:
-        return _bad(str(e))
+        return _bad(_reason(e))
     if demo is not None:
         bell.set_demo(bool(demo))
     if not clean:
@@ -2024,7 +2059,7 @@ def api_setup():
     try:
         bell.finish_setup(_json_body())
     except ValueError as e:
-        return _bad(str(e))
+        return _bad(_reason(e))
     return jsonify(ok=True)
 
 
@@ -2065,7 +2100,7 @@ def _no_secrets(value):
     elif isinstance(value, dict):
         for k, v in value.items():
             if SECRET_NAME.search(k):
-                raise ValueError(f"{k} doesn't belong in a backup")
+                raise Refused(f"{k} doesn't belong in a backup")
             _no_secrets(v)
     return value
 
@@ -2073,7 +2108,7 @@ def _no_secrets(value):
 def _check_backup(b):
     """Every value of a backup is looked at before anything is stored; only what is known gets through."""
     def bad(why):
-        raise ValueError(f"This backup can't be used: {why}")
+        raise Refused(f"This backup can't be used: {why}")
 
     if b.get("format") != BACKUP_FORMAT:
         bad("it wasn't made by this app")
@@ -2125,7 +2160,7 @@ def api_backup():
     try:
         return jsonify(bell.restore(_check_backup(_json_body(MAX_BACKUP_MB))))
     except ValueError as e:
-        return _bad(str(e))
+        return _bad(_reason(e))
 
 
 @app.route("/api/pause", methods=["POST"])
@@ -2133,7 +2168,7 @@ def api_pause():
     try:
         bell.set_pause(_json_body().get("minutes"))
     except ValueError as e:
-        return _bad(str(e))
+        return _bad(_reason(e))
     return jsonify(bell.state())
 
 
@@ -2152,7 +2187,7 @@ def api_add_speaker():
     try:
         spk = bell.add_speaker(_json_body().get("target"))
     except ValueError as e:
-        return _bad(str(e))
+        return _bad(_reason(e))
     return jsonify(id=spk.id, state=bell.state())
 
 
@@ -2166,7 +2201,7 @@ def api_speaker(sid):
     except KeyError:
         return _bad("Unknown speaker", 404)
     except ValueError as e:
-        return _bad(str(e))
+        return _bad(_reason(e))
     return jsonify(bell.state())
 
 
@@ -2178,7 +2213,7 @@ def api_upload():
     try:
         names = [bell.sounds.save(f) for f in files]
     except ValueError as e:
-        return _bad(str(e))
+        return _bad(_reason(e))
     if not bell.sounds.exists(bell.store.data["sound"]):
         bell.store.set("sound", names[0])
     return jsonify(names=names, state=bell.state())
@@ -2191,7 +2226,7 @@ def api_delete_sound(name):
     try:
         bell.sounds.delete(name)
     except ValueError as e:
-        return _bad(str(e), 404)
+        return _bad(_reason(e), 404)
 
     def clear(d):
         for s in d["speakers"]:
