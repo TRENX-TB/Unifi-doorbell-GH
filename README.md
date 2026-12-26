@@ -27,8 +27,8 @@ You need:
 ### Docker Compose
 
 ```sh
-git clone https://github.com/YOUR-NAME/doorbell.git
-cd doorbell
+git clone https://github.com/TRENX-TB/Unifi-doorbell-GH.git
+cd Unifi-doorbell-GH
 cp .env.example .env        # then set at least TZ and UI_PASSWORD
 docker compose up --build -d
 ```
@@ -148,7 +148,7 @@ docker compose up -d
 Settings and sounds are in the `doorbell-data` volume and stay. To save a copy of them:
 
 ```sh
-docker run --rm -v doorbell_doorbell-data:/data:ro -v "$PWD":/backup busybox tar czf /backup/doorbell-data.tar.gz -C /data .
+docker run --rm -v unifi-doorbell-gh_doorbell-data:/data:ro -v "$PWD":/backup busybox tar czf /backup/doorbell-data.tar.gz -C /data .
 ```
 
 That file contains your webhook token, so keep it private.
