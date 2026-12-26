@@ -6,17 +6,41 @@ your chime, then goes back to exactly what it was doing: same music, same positi
 UniFi Protect calls it directly through a webhook, so there is nothing to install on your UniFi console. Other doorbells work too, and
 so does anything else that can call a web address, such as Home Assistant, a smart button or a script.
 
-![The Home, Speakers and Settings pages](docs/screenshot.png)
+You control it from a web app with a **Liquid Glass** design in the style of iOS 27, which adapts to iPhone, iPad and desktop.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/devices-dark.png">
+  <img alt="Doorbell on a desktop, an iPad and an iPhone" src="docs/devices-light.png">
+</picture>
 
 ## Features
 
 - **Made for UniFi doorbells**: one alarm in UniFi Protect connects it, see [Connect your UniFi doorbell](#connect-your-unifi-doorbell)
 - **Rings every speaker at once** and resumes what was playing, at the volume it had
-- **Control panel** made for phones: speakers, volumes, tests, activity log, and it installs to the home screen
+- **Liquid Glass control panel** for iPhone, iPad and desktop, see [Design](#design)
+- **Everything in one place**: speakers, volumes, tests and an activity log
 - **Your own chimes**: upload sounds, and give a speaker its own chime and volume
 - **Quiet hours and pause**, for 30 minutes, 8 hours or until you turn it back on
 - **Finds speakers by itself**, or add one by name or address
 - **No cloud and no account**: everything stays on your network
+
+## Design
+
+The glass is live: the tab bar and buttons bend and blur whatever scrolls behind them, and the tab bar's lens follows your finger.
+
+- **iPhone**: one column with the tab bar floating at the bottom. Add it to the home screen and it opens like an app, with its own icon.
+- **iPad**: two columns, with the tab bar at the top.
+- **Desktop**: the same wide layout, in any modern browser.
+
+![Home, Speakers and the Liquid Glass settings on an iPhone](docs/screenshot.png)
+
+Under **Settings → Appearance** you can make it your own:
+
+- light or dark, following your device until you choose
+- ten accent colours, and coloured or monochrome icons
+- the glass, from clear to tinted, with the amount of refraction
+- glass quality, from High down to Classic, a plain blur for older devices
+- three display sizes
 
 ## Quick start
 
