@@ -8,6 +8,7 @@
 # what the app saves: settings, webhook token, uploaded sounds
 /data/
 settings.json*
+doorbell-backup-*.json
 
 # personal sounds and backups
 *.mp3

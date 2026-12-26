@@ -13,8 +13,8 @@ class CastInfo:
         self.uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_DNS, host)); self.port = 8009
 
 
-def device(host, name, volume=0.3, app_id=None, model='Google Home'):
-    return {'info': CastInfo(host, name, model), 'volume': volume, 'app_id': app_id}
+def device(host, name, volume=0.3, app_id=None, model='Google Home', cast_type='cast'):
+    return {'info': CastInfo(host, name, model, cast_type), 'volume': volume, 'app_id': app_id}
 
 
 class Status:

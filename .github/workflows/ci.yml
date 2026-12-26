@@ -26,7 +26,7 @@ jobs:
         run: |
           for t in tests/test_*.py; do
             echo "::group::$t"
-            docker run --rm --network none --read-only --tmpfs /tmp -v "$PWD/tests:/tests:ro" -e DOORBELL_DIR=/app doorbell:ci python "/$t"
+            docker run --rm --network none --read-only --tmpfs /tmp -v "$PWD/tests:/tests:ro" -v "$PWD/CHANGELOG.md:/CHANGELOG.md:ro" -e DOORBELL_DIR=/app doorbell:ci python "/$t"
             echo "::endgroup::"
           done
 
@@ -41,8 +41,32 @@ jobs:
           done
           docker compose logs
           [ "$state" = healthy ]
-          curl -fsS http://127.0.0.1:5000/health
+          curl -sS http://127.0.0.1:24727/health
+          test "$(docker exec doorbell id -u)" = 1000
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:24727/)" = "302 http://127.0.0.1:24727/setup"
           docker compose down -v
+
+      - name: An install from before 3.3 keeps its port and never sees the setup
+        run: |
+          mkdir old && echo '{"token": "abc", "speakers": [{"id": "a", "target": "192.0.2.10"}]}' > old/settings.json && sudo chown -R 1000:1000 old
+          docker run -d --name old -p 5000:5000 -v "$PWD/old:/app/data" doorbell:ci
+          for _ in $(seq 20); do curl -s http://127.0.0.1:5000/health && break; sleep 1; done
+          docker logs old
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5000/)" = 200
+          docker rm -f old
+
+      - name: As Unraid starts it, with an address of its own (br0)
+        run: |
+          docker network create --subnet 172.30.9.0/24 own
+          mkdir unraid-data && sudo chown 99:100 unraid-data
+          docker run -d --name br0 --user 99:100 --network own --ip 172.30.9.6 -e TCP_PORT_24727=8123 --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -v "$PWD/unraid-data:/app/data" doorbell:ci
+          for port in 24727 8123; do
+            for _ in $(seq 20); do curl -s "http://172.30.9.6:$port/health" && break; sleep 1; done
+            test "$(curl -s -o /dev/null -w '%{http_code}' "http://172.30.9.6:$port/setup")" = 200
+          done
+          docker logs br0
+          test "$(docker exec br0 id -u)" = 99
 
       - name: Scan it for known weaknesses
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -51,3 +75,16 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+  new-dependencies:
+    # stops a pull request that brings in a package with a known weakness (free on public repositories only)
+    if: ${{ github.event_name == 'pull_request' && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high

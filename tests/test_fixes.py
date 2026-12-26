@@ -153,7 +153,7 @@ check('4 nothing is sent twice', fresh.since(got[-1]['seq'] if got else 0) == []
 check('4 a first request still gets everything', len(c.get('/api/logs').get_json()['lines']) > 5)
 
 # 6 automatic host IP
-bell._auto_ip = None; bell.store.update(lambda d: d.update(host_ip='auto'))
+bell._last_ip = '127.0.0.1'; bell.store.update(lambda d: d.update(host_ip='auto'))
 class NoNetwork:
     def __init__(self, *a): raise OSError('Network is unreachable')
 real_socket = main.socket.socket; main.socket.socket = NoNetwork; first = bell.host_ip

@@ -1,4 +1,4 @@
-# docker compose up --build -d      then open http://<this server>:5000
+# docker compose up --build -d      then open http://<this server>:24727
 services:
   doorbell:
     build: .

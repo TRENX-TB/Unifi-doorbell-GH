@@ -34,8 +34,12 @@ and adapts to iPhone, iPad and desktop.
 - **Everything in one place**: speakers, volumes, tests and an activity log
 - **Your own chimes**: upload sounds, and give a speaker its own chime and volume
 - **Quiet hours and pause**, for 30 minutes, 8 hours or until you turn it back on
-- **Finds speakers by itself**, or add one by name or address
-- **No cloud and no account**: everything stays on your network
+- **A setup page on the first start** finds your speakers and shows how to connect the doorbell
+- **Tells you what is going on**: every speaker is online, connecting or offline
+- **Backup and reset**: save your speakers, chimes and settings to a file, or start again
+- **Demo mode** with pretend speakers, to look around first
+- **No cloud and no account**: everything stays on your network. Once a day it asks GitHub whether there is a new version; you can turn
+  that off
 
 ## Design
 
@@ -62,24 +66,26 @@ You need:
 - a Linux server on the same network as the speakers, with [Docker](https://docs.docker.com/engine/install/) and Docker Compose 2.24 or later
 - a UniFi doorbell in UniFi Protect, or anything else that can call a web address
 - at least one Google Cast speaker
-- a short sound file (mp3, m4a, aac, wav, ogg, oga, opus or flac, up to 15 MB); none is included
+
+A simple chime is included. You can upload your own: mp3, m4a, aac, wav, ogg, oga, opus or flac, up to 15 MB.
 
 ### Docker Compose
 
 ```sh
 git clone https://github.com/TRENX-TB/Unifi-doorbell-GH.git
 cd Unifi-doorbell-GH
-cp .env.example .env        # then set at least TZ and APP_PASSWORD
+cp .env.example .env        # optional: a password goes in here
 docker compose up --build -d
 ```
 
-Open `http://<server>:5000`, then:
+Open `http://<server>:24727`. The first time, a setup page asks for:
 
-1. **Chimes**: upload a sound.
-2. **Speakers**: add the ones that were found, or type a name or an address.
-3. **Home**: tap the bell to test.
+1. **Speakers**: the ones on your network are already listed.
+2. **Chime**: the one included, or your own.
+3. **Your doorbell**: the address to paste into UniFi Protect.
+4. If you like, **quiet hours**, your **time zone** and a **theme**.
 
-Then [connect your UniFi doorbell](#connect-your-unifi-doorbell).
+Everything can be changed later.
 
 ### Docker without Compose
 
@@ -92,13 +98,29 @@ docker run -d --name doorbell --restart unless-stopped \
   doorbell:local
 ```
 
+### Unraid
+
+```sh
+cd /mnt/user/appdata
+git clone https://github.com/TRENX-TB/Unifi-doorbell-GH.git doorbell-src
+cd doorbell-src
+docker build -t doorbell:latest .
+cp unraid/doorbell.xml /boot/config/plugins/dockerMan/templates-user/my-doorbell.xml
+```
+
+Then **Docker → Add Container → Template → doorbell**, check the port and the appdata folder, and **Apply**.
+
+**On br0 (a custom network)** the container has an IP address of its own, and Unraid ignores the port mapping. Give it a **Fixed IP
+address** that nothing else uses, outside your router's DHCP range, and open `http://THAT-IP:24727`, not your server's address. The
+container's log shows the address.
+
 ### Connect your UniFi doorbell
 
-First, open **Settings → Webhook** in Doorbell. Generate a token, because without one anyone on your network can ring, then copy the
-address. It looks like this:
+The setup page shows the address; later you find it under **Settings → Webhook**. The token in it is there because without one anyone
+on your network can ring. It looks like this:
 
 ```
-http://<server>:5000/doorbell?token=<your token>
+http://<server>:24727/doorbell?token=<your token>
 ```
 
 Then, in UniFi Protect:
@@ -119,15 +141,12 @@ Have your doorbell, Home Assistant or script call the same address with GET or P
 
 ### Keep the data in a folder
 
-To use a folder instead of a named volume, for example on Unraid, give it to the container's user and mount it on `/app/data`:
+To use a folder instead of a named volume, give it to the container's user and mount it on `/app/data`:
 
 ```sh
 mkdir -p /path/to/doorbell && chown -R 1000:1000 /path/to/doorbell
 docker run ... -v /path/to/doorbell:/app/data ...
 ```
-
-For its icon on Unraid's Docker page, edit the container, switch to the advanced view and set **Icon URL** to
-`http://<server>:5000/icons/unraid.png`. If a question mark shows, wait until Doorbell is running and click **Check for Updates**.
 
 ### Without host networking
 
@@ -138,11 +157,11 @@ Docker Desktop on macOS and Windows, or a server where you don't want host netwo
 services:
   doorbell:
     network_mode: !reset null
-    ports: ["5000:5000"]
+    ports: ["24727:24727"]
 ```
 
-Speakers can't be found by themselves this way. Add them by IP address, and set the host IP in the control panel (or `HOST_IP` in `.env`
-before the first start) to your server's own address on the network, because the speakers fetch the chime from there.
+Speakers can't be found by themselves this way. Add them by IP address in the setup, and check that **This Server's Address** is your
+server's own address on the network, because the speakers fetch the chime from there.
 
 ## Settings
 
@@ -152,8 +171,8 @@ Everything is optional. Compose reads these from `.env`; [`.env.example`](.env.e
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TZ` | `Etc/UTC` | Time zone for quiet hours and the log |
-| `PORT` | `5000` | Port of the control panel and the webhook, above 1023 |
+| `TZ` | `Etc/UTC` | Time zone for quiet hours and the log, until you choose one in the app |
+| `PORT` | `24727` | Port of the control panel and the webhook, above 1023. Installs from before 3.3 also keep 5000 |
 | `APP_PASSWORD`, `APP_USERNAME` | none, `admin` | Ask for a login to open the control panel. Recommended |
 | `ALLOWED_HOSTS` | none | Host names the control panel answers to, separated by commas (`*` = any). IP addresses and local names always work |
 | `TRUST_PROXY` | `0` | How many reverse proxies stand in front of it |
@@ -161,7 +180,7 @@ Everything is optional. Compose reads these from `.env`; [`.env.example`](.env.e
 | `FRAME_ANCESTORS` | `self` | Who may embed the control panel: `self`, `none` or a list of addresses |
 | `DATA_DIR` | `/app/data` in Docker, else `data` next to `main.py` | Folder for settings and sounds. `compose.yaml` sets it |
 
-**Only for the first start.** After that the control panel is in charge.
+**Only for the first start**, instead of the setup page. After that the control panel is in charge.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -189,11 +208,30 @@ Doorbell is made for a home network. Out of the box **anyone on that network can
 - **Behind a reverse proxy**, put the name you open it at in `ALLOWED_HOSTS` and set `TRUST_PROXY=1`. An unknown name is refused,
   because a website could otherwise point its own name at your server. Keep the host IP a local address, since speakers can't always
   reach the proxy.
-- **Your webhook token** is kept in `settings.json`, unencrypted. Keep that file, and backups of it, to yourself.
+- **Your webhook token** is kept in `settings.json`, unencrypted. Keep that file, and copies of it, to yourself. **Export Backup** in the
+  app leaves the token out.
 
 [SECURITY.md](SECURITY.md) has the details, and how to report a problem.
 
+## Your data
+
+Everything is in the `doorbell-data` volume, or the folder you chose: `settings.json` and your chimes.
+
+**Settings → Export Backup** saves your speakers' names, chimes and settings as a file that you can import on another server. It never
+holds the token or any address. Importing only adds what isn't there yet.
+
+To copy all of it, the token included:
+
+```sh
+docker run --rm -v unifi-doorbell-gh_doorbell-data:/data:ro -v "$PWD":/backup busybox tar czf /backup/doorbell-data.tar.gz -C /data .
+```
+
+**Settings → Reset** opens the setup page again with everything kept, or erases everything.
+
 ## Updating
+
+**Settings → Software Update** shows whether there is a newer version, and what is new in it. The app can't update itself, on purpose: it
+has no rights over Docker.
 
 ```sh
 git pull
@@ -201,13 +239,11 @@ docker compose build --pull
 docker compose up -d
 ```
 
-Settings and sounds are in the `doorbell-data` volume and stay. To save a copy of them:
+On Unraid: `git pull`, `docker build --pull -t doorbell:latest .`, then the container's **Edit → Apply** (a restart alone keeps the old
+version).
 
-```sh
-docker run --rm -v unifi-doorbell-gh_doorbell-data:/data:ro -v "$PWD":/backup busybox tar czf /backup/doorbell-data.tar.gz -C /data .
-```
-
-That file contains your webhook token, so keep it private.
+**From a version before 3.3:** your speakers, chimes, token and settings are kept, and there is no setup page. Port 5000 keeps working, so
+your doorbell's webhook and bookmarks don't need to change. [CHANGELOG.md](CHANGELOG.md) has all the changes.
 
 ### Dependencies
 
@@ -222,12 +258,13 @@ docker compose up --build -d
 
 ## Development
 
-Needs Python 3.11 or later. There is nothing to build: the server is `main.py`, the page is `static/index.html`.
+Needs Python 3.11 or later. There is nothing to build: the server is `main.py`, the page is `static/index.html`. For a release, raise `VERSION` in
+`main.py` and add a `## 1.2.3` heading to `CHANGELOG.md`: that is what the update check of other installs reads.
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
-python main.py                                        # http://localhost:5000
+python main.py                                        # http://localhost:24727
 for t in tests/test_*.py; do python "$t" || break; done
 ```
 
@@ -235,13 +272,7 @@ The tests use simulated speakers, so they need no hardware and ring nothing.
 
 ## Contributing
 
-Issues and pull requests are welcome.
-
-- For anything larger than a fix, open an issue first.
-- Keep a pull request to one subject, and add a test when you change how the server behaves.
-- Run the tests. CI runs them again inside the image.
-- Don't add packages or outside requests without discussing it first.
-- Leave real addresses, tokens and names out of code, logs and screenshots. `192.0.2.x` is meant for examples.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how.
 
 ## Licence
 

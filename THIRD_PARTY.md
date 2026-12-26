@@ -97,3 +97,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## World map (`static/world-map.json`)
+
+Coastlines and countries: [Natural Earth](https://www.naturalearthdata.com/). Cities: the time zone database. Both are in the public domain.

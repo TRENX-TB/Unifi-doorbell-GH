@@ -16,24 +16,29 @@ Speed and reliability:
   * The chime ends when the speaker reports it finished, not on a timer.
   * Sounds are cached in memory and served with the right MIME type.
 
-Everything you change in the UI is saved to DATA_DIR/settings.json.
-Environment variables only seed the first run, except PORT, DATA_DIR,
-APP_PASSWORD, APP_USERNAME, ALLOWED_HOSTS, TRUST_PROXY, TRUSTED_PROXY and
-FRAME_ANCESTORS, which are read at every start. All of them are explained in
+The first start opens a setup page (/setup). Everything you change is saved to
+DATA_DIR/settings.json. Environment variables only seed the first run, except
+PORT, DATA_DIR, APP_PASSWORD, APP_USERNAME, ALLOWED_HOSTS, TRUST_PROXY,
+TRUSTED_PROXY and FRAME_ANCESTORS, which are read at every start, and TZ, which
+counts until a time zone is chosen in the app. All of them are explained in
 .env.example.
 """
 
+import array
 import base64
+import binascii
 import contextlib
 import copy
 import hashlib
 import hmac
 import html
+import http.client
 import io
 import ipaddress
 import itertools
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -43,11 +48,15 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import wave
+import zoneinfo
 from collections import deque
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
-from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
+from flask import Flask, Response, abort, jsonify, redirect, request, send_file, send_from_directory
 from werkzeug.exceptions import BadRequest, HTTPException
 from werkzeug.utils import secure_filename
 
@@ -68,7 +77,8 @@ from pychromecast.socket_client import (
     ConnectionStatusListener,
 )
 
-VERSION = "3.2"
+VERSION = "3.3.0"   # also the newest heading in CHANGELOG.md: that is what the update checker of others reads
+REPO = "TRENX-TB/Unifi-doorbell-GH"
 
 # ---------------------------------------------------------------------------
 # Environment (fixed at startup)
@@ -80,7 +90,9 @@ def _env(name, default):
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PORT = int(_env("PORT", "5000"))
+DEFAULT_PORT = 24727   # an uncommon one, so it doesn't get in the way of other apps
+OLD_PORT = 5000        # up to version 3.2: installs from then keep it, because UniFi and bookmarks have it
+PORT = 0               # the port in the addresses the app gives out; Doorbell() sets it (choose_port)
 DATA_DIR = _env("DATA_DIR", os.path.join(BASE_DIR, "data"))   # map this to a volume in Docker
 SOUNDS_DIR = os.path.join(DATA_DIR, "sounds")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
@@ -94,6 +106,8 @@ if FRAME_ANCESTORS in ("self", "none"):
     FRAME_ANCESTORS = f"'{FRAME_ANCESTORS}'"   # as a Content-Security-Policy writes them
 MAX_UPLOAD_MB = 15
 MAX_LIBRARY_MB = 500          # all sounds together
+MAX_BACKUP_SOUNDS_MB = 40     # as many chimes as fit in this go into a backup
+MAX_BACKUP_MB = 60            # the file itself: sounds take a third more room in it
 
 AUDIO_TYPES = {
     ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
@@ -101,6 +115,7 @@ AUDIO_TYPES = {
 }
 
 START_TIMEOUT_SECONDS = 6.0   # chime not started by then -> send once more
+CONNECTING_SECONDS = 45.0     # how long a speaker counts as "connecting" before it is "offline"
 RECONNECT_SECONDS = 45.0      # how long a dropped speaker gets to come back so it can be put back as it was
 RESUME_GRACE_SECONDS = 10.0   # how long resumed audio can take to show up in the speaker's status
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -171,8 +186,9 @@ def _try(fn, what=""):
 # Settings: one JSON file, replaced atomically on every change
 # ---------------------------------------------------------------------------
 
-def _new_speaker(target, volume=None):
-    return {"id": secrets.token_hex(4), "target": target, "enabled": True, "volume": volume, "sound": None}
+def _new_speaker(target, volume=None, name=None):
+    """target: what it is found by, its address or its name. name: what it calls itself, remembered for when it is off."""
+    return {"id": secrets.token_hex(4), "target": target, "name": name, "enabled": True, "volume": volume, "sound": None}
 
 
 def _env_num(name, default, lo, hi):
@@ -213,6 +229,12 @@ def _seed_settings():
         "max_chime": _env_num("MAX_CHIME_SECONDS", 30.0, 5, 600),
         "token": _env("DOORBELL_TOKEN", ""),
         "host_ip": _env("HOST_IP", "auto"),
+        "timezone": "",                 # "" = the server's own (TZ)
+        "update_check": True,
+        "demo": False,
+        "setup_done": False,
+        "setup_again": False,           # started again from the settings: it can be left without changing anything
+        "port": 0,
         "speakers": speakers,
     }
 
@@ -225,25 +247,60 @@ class Store:
         self.data = self._load()
 
     def _load(self):
-        seed = _seed_settings()
+        data = _seed_settings()
         saved = None
         try:
             with open(self.path, encoding="utf-8") as f:
                 saved = json.load(f)
+            if not isinstance(saved, dict):
+                raise ValueError("not a list of settings")
         except FileNotFoundError:
             pass
-        except Exception as e:
-            log.error("settings.json unreadable (%s); keeping a backup and starting fresh", e)
+        except (OSError, ValueError, RecursionError) as e:
+            log.error("settings.json unreadable (%s); keeping a copy as settings.json.broken and starting fresh", e)
             _try(lambda: shutil.copy(self.path, self.path + ".broken"))
-        data = copy.deepcopy(seed)
+            saved = None
+        self.existed = saved is not None
         for key, value in (saved or {}).items():
-            if isinstance(data.get(key), dict) and isinstance(value, dict):
+            if key in data and not self._fits(key, value, data[key]):
+                log.warning("settings.json: '%s' is damaged, using the default", key)
+            elif isinstance(data.get(key), dict):
                 data[key].update(value)
             else:
                 data[key] = value
-        data["speakers"] = [{**_new_speaker(spk["target"]), **spk} for spk in data["speakers"]]   # fill in anything missing
+        data["speakers"] = [self._whole(s) for s in data["speakers"]
+                            if isinstance(s, dict) and isinstance(s.get("target"), str) and s["target"]]
+        self.from_before_setup = self.existed and "setup_done" not in saved   # an update from version 3.2 or older
+        if self.from_before_setup or not self.existed:   # new ones can be set up by environment variables too
+            data["setup_done"] = bool(data["speakers"] or (self.existed and data["token"]))
         self._write(data)
         return data
+
+    @staticmethod
+    def _whole(saved):
+        """A saved speaker with anything missing filled in, and without values that make no sense."""
+        speaker = _new_speaker(saved["target"])
+        for key, value in saved.items():
+            if key == "volume" and value is not None:
+                try:
+                    value = _num(value, 0, 1, "Volume")
+                except ValueError:
+                    continue
+            if key == "id" and not (isinstance(value, str) and value):
+                continue
+            speaker[key] = value
+        return speaker
+
+    @staticmethod
+    def _fits(key, value, default):
+        """Is this the kind of value the app expects there? Someone may have edited the file, or a disk may have damaged it."""
+        if key in NUMBER_SETTINGS:
+            with contextlib.suppress(ValueError):
+                return bool(_num(value, *NUMBER_SETTINGS[key]) >= 0)
+            return False
+        if isinstance(default, (bool, dict, list, str)):
+            return isinstance(value, type(default))
+        return isinstance(value, (int, float))
 
     def _write(self, data):
         tmp = self.path + ".tmp"
@@ -253,6 +310,8 @@ class Store:
             mode = 0o600   # new: it holds the webhook token, so for its owner only
         with open(tmp, "w", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
             json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())   # on the disk before it replaces the old one, so a power cut can't leave an empty file
         with contextlib.suppress(OSError):   # some network drives have no permissions
             os.chmod(tmp, mode)
         os.replace(tmp, self.path)
@@ -269,12 +328,34 @@ class Store:
     def set(self, key, value):
         self.update(lambda d: d.update({key: value}))
 
+    def erase(self, keep):
+        """As if newly installed. What was in the files is overwritten first, so the token can't be read back from them."""
+        with self._lock:
+            for path in (self.path, self.path + ".tmp", self.path + ".broken"):
+                with contextlib.suppress(FileNotFoundError):
+                    size = os.path.getsize(path)
+                    with open(path, "r+b") as f:
+                        f.write(b"\0" * size)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.remove(path)
+            self.data = {**_seed_settings(), **{k: self.data[k] for k in keep}}
+            self._write(self.data)
+
+
+def clean_target(value):
+    """A speaker's address or name, as typed."""
+    target = str(value or "").strip()
+    if not target or len(target) > 100 or not target.isprintable():
+        raise ValueError("Enter an IP address or the speaker's name")
+    return target
+
 
 def _num(value, lo, hi, name):
     try:
         v = float(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name} must be a number")
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} must be a number") from None
     if not lo <= v <= hi:
         raise ValueError(f"{name} must be between {lo} and {hi}")
     return v
@@ -287,6 +368,32 @@ NUMBER_SETTINGS = {
     "rewind": (0, 60, "Rewind"),
     "max_chime": (5, 600, "Cut-off"),
 }
+
+
+def valid_zone(name):
+    """The time zone's name if the server knows it, "" for the server's own."""
+    if name == "":
+        return name
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_+-]{1,30}(/[A-Za-z0-9_+-]{1,30}){0,2}", name):
+        raise ValueError("That isn't a time zone")
+    try:
+        zoneinfo.ZoneInfo(name)
+    except (zoneinfo.ZoneInfoNotFoundError, OSError, ValueError):
+        raise ValueError("The server doesn't know that time zone") from None
+    return name
+
+
+_SERVER_TZ = os.environ.get("TZ")
+
+
+def use_zone(name):
+    """Quiet hours and the log follow at once, without a restart."""
+    if name or _SERVER_TZ:
+        os.environ["TZ"] = name or _SERVER_TZ
+    else:
+        os.environ.pop("TZ", None)
+    if hasattr(time, "tzset"):   # not on Windows
+        time.tzset()
 
 
 def validate_settings(patch, sounds):
@@ -313,6 +420,10 @@ def validate_settings(patch, sounds):
             if value.lower() != "auto" and not _is_ip(value):
                 raise ValueError("Host IP must be an IP address or 'auto'")
             out[key] = value
+        elif key == "timezone":
+            out[key] = valid_zone(value)
+        elif key == "update_check":
+            out[key] = bool(value)
         elif key == "quiet" and isinstance(value, dict):
             q = {}
             for k, v in value.items():
@@ -338,6 +449,34 @@ def validate_settings(patch, sounds):
 # Sounds library
 # ---------------------------------------------------------------------------
 
+STARTER_CHIME = "Ding_Dong.wav"
+
+
+def make_chime(path):
+    """A plain "ding, dong", worked out here, so a new install can ring before anybody has uploaded a sound."""
+    rate = 22050
+    wave_out = [0.0] * int(rate * 2.4)
+    for start, note, seconds in ((0.0, 659.26, 1.5), (0.55, 523.25, 1.85)):
+        first = int(start * rate)
+        for harmonic, loudness, fade in ((1, 1.0, 3.0), (2, 0.35, 4.5), (3, 0.16, 6.5), (4.2, 0.08, 10.0)):
+            step = 2 * math.pi * note * harmonic / rate
+            for n in range(int(seconds * rate)):
+                t = n / rate
+                wave_out[first + n] += loudness * min(1.0, t / 0.004) * math.exp(-fade * t) * math.sin(step * n)
+    tail = int(rate * 0.05)
+    for n in range(tail):   # no click at the end
+        wave_out[-1 - n] *= n / tail
+    top = max(map(abs, wave_out))
+    samples = array.array("h", (int(v / top * 29000) for v in wave_out))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    with wave.open(path, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes(samples.tobytes())
+
+
 class Sounds:
     def __init__(self, directory):
         self.dir = directory
@@ -351,6 +490,11 @@ class Sounds:
         if not self.list() and os.path.isfile(legacy):
             shutil.copy(legacy, os.path.join(self.dir, os.path.basename(name)))
             log.info("Copied %s into the sounds library", name)
+
+    def add_starter(self):
+        if not self.list():
+            make_chime(os.path.join(self.dir, STARTER_CHIME))
+            log.info("Added a simple chime to start with. Upload your own under Chimes")
 
     def _path(self, name):
         if not isinstance(name, str) or not name or "\0" in name or os.path.basename(name) != name:
@@ -393,16 +537,29 @@ class Sounds:
             self._cache[name] = (mtime, data)
         return data
 
+    @staticmethod
+    def clean_name(filename):
+        """What a sound will be called here, or None if it isn't one."""
+        stem, ext = os.path.splitext(secure_filename(filename or ""))
+        return (stem or "sound")[:60] + ext.lower() if ext.lower() in AUDIO_TYPES else None
+
     def save(self, storage):
-        name = secure_filename(storage.filename or "")
-        stem, ext = os.path.splitext(name)
-        if ext.lower() not in AUDIO_TYPES:
+        return self._add(storage.filename, storage.save)
+
+    def add(self, filename, data):
+        def write(path):
+            with open(path, "wb") as f:
+                f.write(data)
+        return self._add(filename, write)
+
+    def _add(self, filename, write):
+        name = self.clean_name(filename)
+        if not name:
             raise ValueError("Use MP3, M4A, AAC, WAV, OGG or FLAC")
-        name = (stem or "sound")[:60] + ext.lower()
         path = os.path.join(self.dir, name)
         tmp = f"{path}.{secrets.token_hex(4)}.upload"
         try:
-            storage.save(tmp)
+            write(tmp)
             size = os.path.getsize(tmp)
             if size < 256:
                 raise ValueError("That file is empty")
@@ -414,8 +571,15 @@ class Sounds:
                 os.remove(tmp)
         with self._lock:
             self._cache.pop(name, None)
-        log.info("Uploaded sound %s (%d KB)", name, os.path.getsize(path) // 1024)
+        log.info("Added sound %s (%d KB)", name, size // 1024)
         return name
+
+    def erase(self):
+        for entry in os.scandir(self.dir):   # unfinished uploads too
+            if entry.is_file(follow_symlinks=False):
+                os.remove(entry.path)
+        with self._lock:
+            self._cache.clear()
 
     def delete(self, name):
         path = self._path(name)
@@ -491,21 +655,35 @@ class Speaker(MediaStatusListener, ConnectionStatusListener):
         self._chime_started = False
         self._chime_retried = False
         self._chime_sent_at = 0.0
+        self._trouble_since = time.monotonic()   # since when it can't be reached; None while it can
         threading.Thread(target=self._worker, name=f"spk-{sid}", daemon=True).start()
 
     # -- config / identity --------------------------------------------------
 
     @property
     def cfg(self):
-        return next((s for s in self.bell.store.data["speakers"] if s["id"] == self.id), {})
+        return next((s for s in self.bell.configs if s["id"] == self.id), {})
 
     @property
     def target(self):
         return self.cfg.get("target", "?")
 
     @property
+    def name(self):
+        """What the speaker calls itself, also while it is off."""
+        return (self.cast.name if self.cast else None) or self.cfg.get("name")
+
+    @property
+    def state(self):
+        """Not having heard from a speaker yet isn't the same as it being off."""
+        if self.connected:
+            return "online"
+        since = self._trouble_since
+        return "connecting" if since is not None and time.monotonic() - since < CONNECTING_SECONDS else "offline"
+
+    @property
     def label(self):
-        name = self.cast.name if self.cast else None
+        name = self.name
         return f"{name} ({self.target})" if name and name != self.target else self.target
 
     def matches(self, info):
@@ -531,6 +709,7 @@ class Speaker(MediaStatusListener, ConnectionStatusListener):
         now_connected = status.status == CONNECTION_STATUS_CONNECTED
         if now_connected != self.connected:
             self.connected = now_connected
+            self._trouble_since = None if now_connected else time.monotonic()
             if now_connected:
                 log.info("[✔] ONLINE: %s", self.label)
             elif not self._stopped:
@@ -556,7 +735,7 @@ class Speaker(MediaStatusListener, ConnectionStatusListener):
 
     def _result(self, event, status, detail):
         if event is not None:
-            event["results"][self.id] = {"name": self.cast.name if self.cast else self.target,
+            event["results"][self.id] = {"name": self.name or self.target,
                                          "status": status, "detail": detail}
 
     def ring(self, event, sound, force=False):
@@ -564,8 +743,9 @@ class Speaker(MediaStatusListener, ConnectionStatusListener):
             self._result(event, "skip", "Disabled")
             return
         if not (self.cast and self.connected and self.cast.status):
-            self._result(event, "skip", "Offline")
-            log.warning("[%s] Offline, skipping", self.label)
+            what = "Still connecting" if self.state == "connecting" else "Offline"
+            self._result(event, "skip", what)
+            log.warning("[%s] %s, skipping", self.label, what)
             return
         self._result(event, "pending", "Sending…")
         if self._ring.is_set() and self._pending:   # an earlier press is still waiting its turn: this one replaces it
@@ -758,13 +938,14 @@ class Speaker(MediaStatusListener, ConnectionStatusListener):
         return {
             "id": self.id,
             "target": cfg.get("target"),
-            "name": cast.name if cast else None,
+            "name": self.name,
             "model": cast.cast_info.model_name if cast and getattr(cast, "cast_info", None) else None,
             "enabled": cfg.get("enabled", True),
             "volume": cfg.get("volume"),
             "sound": cfg.get("sound"),
             "found": cast is not None,
             "online": self.connected,
+            "state": self.state,
             "busy": self.busy,
             "app": cast.app_display_name if status else None,
             "current_volume": round(status.volume_level, 2) if status else None,
@@ -772,15 +953,92 @@ class Speaker(MediaStatusListener, ConnectionStatusListener):
         }
 
 
+class DemoSpeaker(Speaker):
+    """A pretend speaker for Demo Mode. It answers like a real one, but nothing leaves the server."""
+
+    def __init__(self, sid, bell):
+        self.id, self.bell = sid, bell
+        self.cast, self.connected, self.busy, self._trouble_since = None, True, False, None
+        self._stopped = True   # the network checks leave it alone
+        self._chime_ends = None
+
+    def matches(self, info):
+        return False
+
+    def shutdown(self):
+        if self._chime_ends:
+            self._chime_ends.cancel()
+
+    def ring(self, event, sound, force=False):
+        if not force and not self.cfg.get("enabled", True):
+            self._result(event, "skip", "Disabled")
+            return
+        if self._chime_ends:
+            self._chime_ends.cancel()
+        self.busy = True
+        self._result(event, "pending", f"Playing at {round(self.chime_volume() * 100)}%")
+
+        def end():
+            self.busy = False
+            self._result(event, "ok", "Played (demo)")
+        self._chime_ends = threading.Timer(2.5, end)
+        self._chime_ends.daemon = True
+        self._chime_ends.start()
+
+    def info(self):
+        return {**super().info(), "model": "Demo", "found": True, "current_volume": self.cfg.get("level", 0.3)}
+
+
 # ---------------------------------------------------------------------------
 # The doorbell: discovery, speakers, ringing, history
 # ---------------------------------------------------------------------------
 
+def choose_port(store):
+    """The port in the addresses the app gives out. PORT decides; without it, installs from before 3.3 keep the one they had."""
+    fixed = int(_env_num("PORT", 0, 0, 65535))
+    if fixed:
+        return fixed
+    if not store.data["port"]:
+        store.set("port", OLD_PORT if store.existed else DEFAULT_PORT)
+    return int(store.data["port"])
+
+
+def demo_speakers():
+    """What Demo Mode starts with. Only ever in memory, so it can't mix with real speakers."""
+    return [{**_new_speaker("Demo", volume, name), "level": level}
+            for name, volume, level in (("Kitchen", None, 0.3), ("Living Room", 0.6, 0.25), ("Bedroom", 0.4, 0.4))]
+
+
 class Doorbell:
     def __init__(self):
+        global PORT
         self.store = Store(SETTINGS_FILE)
+        PORT = choose_port(self.store)
+        use_zone(self.store.data["timezone"])
         self.sounds = Sounds(SOUNDS_DIR)
         self.sounds.seed(self.store.data["sound"])
+        if self.setup_needed and self.store.from_before_setup and self.sounds.list():
+            self.store.set("setup_done", True)   # an older install that has its chimes already
+        if self.setup_needed:
+            self.sounds.add_starter()
+        self._pick_sound()
+
+        self.demo_configs = demo_speakers()
+        self.speakers = {}
+        self._histories = {False: deque(maxlen=60), True: deque(maxlen=60)}   # real rings, and those in Demo Mode
+        self._ring_seq = itertools.count(1)
+        self._lock = threading.Lock()
+        self._discovery_lock = threading.Lock()
+        self._sync_lock = threading.Lock()
+        self._last_ring = 0.0
+        self._last_ip = "127.0.0.1"
+        self.zconf = None
+        self.browser = None
+        self.started_at = time.time()
+        self.sync_speakers()
+
+    def _pick_sound(self):
+        """The default chime has to be one that is there."""
         if not self.sounds.exists(self.store.data["sound"]):
             first = next(iter(self.sounds.list()), None)
             if first:
@@ -788,16 +1046,123 @@ class Doorbell:
             else:
                 log.warning("No chime sounds yet: upload one in the web UI")
 
-        self.speakers = {s["id"]: Speaker(s["id"], self) for s in self.store.data["speakers"]}
-        self.history = deque(maxlen=60)
-        self._ring_seq = itertools.count(1)
-        self._lock = threading.Lock()
-        self._discovery_lock = threading.Lock()
-        self._last_ring = 0.0
-        self._auto_ip = None
-        self.zconf = None
-        self.browser = None
-        self.started_at = time.time()
+    # -- setup, demo --------------------------------------------------------
+
+    @property
+    def setup_needed(self):
+        return not self.store.data["setup_done"]
+
+    @property
+    def demo(self):
+        return self.store.data["demo"]
+
+    @property
+    def history(self):
+        return self._histories[self.demo]
+
+    @property
+    def configs(self):
+        """The speakers in use: the saved ones, or the pretend ones in Demo Mode."""
+        return self.demo_configs if self.demo else self.store.data["speakers"]
+
+    def edit_configs(self, fn):
+        """fn changes the list of speakers in place."""
+        if self.demo:
+            new = copy.deepcopy(self.demo_configs)
+            fn(new)
+            self.demo_configs = new
+        else:
+            self.store.update(lambda d: fn(d["speakers"]))
+
+    def sync_speakers(self):
+        """Start what is new in the list, stop what is gone, and leave the rest alone."""
+        with self._sync_lock:
+            kind = DemoSpeaker if self.demo else Speaker
+            old, now = self.speakers, {}
+            for c in self.configs:
+                spk = old.get(c["id"])
+                now[c["id"]] = spk if type(spk) is kind else kind(c["id"], self)
+            self.speakers = now
+            for sid, spk in old.items():
+                if now.get(sid) is not spk:
+                    spk.shutdown()
+        if self.browser and not self.demo:
+            self.browser.host_browser.update_hosts(self._known_hosts())
+            for spk in list(self.speakers.values()):
+                if spk.cast is None:
+                    self._attach_known(spk)
+
+    def set_demo(self, on):
+        """Swap the real speakers for pretend ones, or back. The real ones and their settings are kept."""
+        if on == self.demo:
+            return
+        self.demo_configs = demo_speakers()
+        self._histories[True].clear()
+        self.store.set("demo", on)
+        self.sync_speakers()
+        log.info("Demo Mode on: rings don't reach your real speakers" if on else "Demo Mode off: your own speakers are back")
+
+    def finish_setup(self, answers):
+        """All of it is checked first and saved in one go, so a mistake leaves nothing half-stored."""
+        if not self.setup_needed:
+            raise ValueError("The app is already set up")
+        done = {"setup_done": True, "setup_again": False}
+        if answers.get("cancel") is True:   # started again by mistake
+            if not self.store.data["setup_again"]:
+                raise ValueError("Set the app up first")
+            self.store.update(lambda d: d.update(done))
+            return
+        if answers.get("demo") is True:
+            self.store.update(lambda d: d.update(done, demo=True))
+            self.demo_configs = demo_speakers()
+            self.sync_speakers()
+            log.info("Set up in Demo Mode")
+            return
+
+        chosen = answers.get("speakers")
+        if not isinstance(chosen, list) or not 1 <= len(chosen) <= 100:
+            raise ValueError("Add at least one speaker")
+        targets = []
+        for c in chosen:
+            if not isinstance(c, dict):
+                raise ValueError("Add at least one speaker")
+            target, name = clean_target(c.get("target")), c.get("name")
+            if target.casefold() in (t.casefold() for t, _ in targets):
+                raise ValueError(f"{target} is in the list twice")
+            targets.append((target, name.strip()[:100] if isinstance(name, str) and name.strip().isprintable() else None))
+        allowed = ("sound", "token", "host_ip", "timezone", "quiet")
+        patch = validate_settings({k: answers[k] for k in allowed if k in answers}, self.sounds)
+        quiet = patch.pop("quiet", {})
+
+        def apply(d):
+            had = {s["target"].casefold(): s for s in d["speakers"]}
+            d["speakers"] = [had.get(t.casefold()) or _new_speaker(t, name=n) for t, n in targets]
+            d["quiet"].update(quiet)
+            d.update(patch, demo=False, **done)
+        self.store.update(apply)
+        use_zone(self.store.data["timezone"])
+        self.sync_speakers()
+        log.info("Set up with %d speaker%s", len(targets), "" if len(targets) == 1 else "s")
+
+    def setup_again(self):
+        self.store.update(lambda d: d.update(setup_done=False, setup_again=True))
+        log.info("Setup started again")
+
+    def erase(self):
+        """As if newly installed. Only the port is kept: the container and the doorbell's webhook go by it."""
+        for spk in list(self.speakers.values()):
+            spk.shutdown()
+        self.store.erase(keep=("port",))
+        self.sounds.erase()
+        self.sounds.add_starter()
+        self._pick_sound()
+        for history in self._histories.values():
+            history.clear()
+        memlog.lines.clear()
+        use_zone(self.store.data["timezone"])
+        self.demo_configs = demo_speakers()
+        self.sync_speakers()
+        log.info("Everything was erased")
 
     # -- addresses ----------------------------------------------------------
 
@@ -806,19 +1171,20 @@ class Doorbell:
         ip = self.store.data["host_ip"]
         if ip.lower() != "auto":
             return ip
-        if not self._auto_ip:
-            probe = next((s.target for s in self.speakers.values() if _is_ip(s.target)), "192.0.2.1")   # else: any outside address
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                    sock.connect((probe, 9))
-                    self._auto_ip = sock.getsockname()[0]
-            except OSError:
-                return "127.0.0.1"   # no network yet: look again next time
-        return self._auto_ip
+        # looked up every time (it costs nothing), so a new address from the router doesn't need a restart
+        probe = next((c["target"] for c in self.store.data["speakers"] if _is_ip(c["target"])), "192.0.2.1")   # else: any outside address
+        try:
+            with socket.socket(socket.AF_INET6 if ":" in probe else socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect((probe, 9))
+                self._last_ip = sock.getsockname()[0]
+        except OSError:
+            pass   # no network just now: the last address known
+        return self._last_ip
 
     @property
     def base_url(self):
-        return f"http://{self.host_ip}:{PORT}"
+        ip = self.host_ip
+        return f"http://[{ip}]:{PORT}" if ":" in ip else f"http://{ip}:{PORT}"
 
     def sound_url(self, sound, ring_id):
         return f"{self.base_url}/sounds/{quote(sound)}?ring={ring_id}"
@@ -850,6 +1216,15 @@ class Doorbell:
                 if spk.cast is None and not spk._stopped and spk.matches(info):
                     spk.attach(self._connect(info))
                     log.info("Found %s at %s", info.friendly_name, info.host)
+                    self._remember_name(spk.id, info.friendly_name)
+
+    def _remember_name(self, sid, name):
+        if name and any(s["id"] == sid and s.get("name") != name for s in self.store.data["speakers"]):
+            def apply(d):
+                for s in d["speakers"]:
+                    if s["id"] == sid:
+                        s["name"] = name
+            self.store.update(apply)
 
     def _attach_known(self, spk):
         """Connect a speaker the network scan has already found."""
@@ -859,13 +1234,18 @@ class Doorbell:
                 break
 
     def discovered(self):
+        if self.demo and not self.setup_needed:
+            names = {c["name"] for c in self.demo_configs}
+            return [{"name": n, "host": "Demo", "model": m, "group": False, "kind": "audio", "configured": False}
+                    for n, m in (("Bathroom", "Nest Mini"), ("Office", "Nest Audio")) if n not in names]
         if not self.browser:
             return []
         out = []
         for info in list(self.browser.devices.values()):
             configured = any(s.matches(info) for s in self.speakers.values())
+            kind = getattr(info, "cast_type", None)
             out.append({"name": info.friendly_name, "host": info.host, "model": info.model_name,
-                        "group": getattr(info, "cast_type", None) == "group", "configured": configured})
+                        "group": kind == "group", "kind": kind, "configured": configured})   # kind: audio, cast (has a screen) or group
         return sorted(out, key=lambda d: (d["configured"], (d["name"] or "").casefold()))
 
     def _watchdog(self):
@@ -901,19 +1281,14 @@ class Doorbell:
     # -- speaker management -------------------------------------------------
 
     def add_speaker(self, target):
-        target = str(target or "").strip()
-        if not target or len(target) > 100 or not target.isprintable():
-            raise ValueError("Enter an IP address or the speaker's name")
-        if any(s["target"].casefold() == target.casefold() for s in self.store.data["speakers"]):
+        target = clean_target(target)
+        if any(target.casefold() in (s["target"].casefold(), (s["name"] or "").casefold()) for s in self.configs):
             raise ValueError("That speaker is already added")
-        new = _new_speaker(target)
-        self.store.update(lambda d: d["speakers"].append(new))
-        spk = self.speakers[new["id"]] = Speaker(new["id"], self)
-        if self.browser:
-            self.browser.host_browser.update_hosts(self._known_hosts())
-            self._attach_known(spk)
+        new = _new_speaker("Demo", name=target) if self.demo else _new_speaker(target)
+        self.edit_configs(lambda speakers: speakers.append(new))
+        self.sync_speakers()
         log.info("Added speaker %s", target)
-        return spk
+        return self.speakers[new["id"]]
 
     def update_speaker(self, sid, patch):
         if sid not in self.speakers:
@@ -928,23 +1303,23 @@ class Doorbell:
                 raise ValueError("That sound doesn't exist")
             clean["sound"] = patch["sound"]
 
-        def apply(d):
-            for s in d["speakers"]:
+        def apply(speakers):
+            for s in speakers:
                 if s["id"] == sid:
                     s.update(clean)
-        self.store.update(apply)
+        self.edit_configs(apply)
         if "enabled" in clean:
             log.info("%s %s", self.speakers[sid].label, "enabled" if clean["enabled"] else "disabled")
 
     def remove_speaker(self, sid):
-        spk = self.speakers.pop(sid, None)
-        if not spk:
+        if sid not in self.speakers:
             raise KeyError(sid)
-        label = spk.label
-        self.store.update(lambda d: d.update(speakers=[s for s in d["speakers"] if s["id"] != sid]))
-        spk.shutdown()
-        if self.browser:
-            self.browser.host_browser.update_hosts(self._known_hosts())
+        label = self.speakers[sid].label
+
+        def apply(speakers):
+            speakers[:] = [s for s in speakers if s["id"] != sid]
+        self.edit_configs(apply)
+        self.sync_speakers()
         log.info("Removed speaker %s", label)
 
     # -- state --------------------------------------------------------------
@@ -1027,12 +1402,11 @@ class Doorbell:
 
     def state(self):
         s = self.store.data
-        settings = {k: v for k, v in s.items() if k != "speakers"}
         token = s["token"]
         return {
             "version": VERSION,
-            "settings": settings,
-            "speakers": [self.speakers[c["id"]].info() for c in s["speakers"] if c["id"] in self.speakers],
+            "settings": {k: v for k, v in s.items() if k not in ("speakers", "demo", "setup_done", "setup_again", "port")},
+            "speakers": [self.speakers[c["id"]].info() for c in self.configs if c["id"] in self.speakers],
             "sounds": self.sounds.list(),
             "discovered": self.discovered(),
             "rings": list(self.history)[:30],
@@ -1045,7 +1419,64 @@ class Doorbell:
             "uptime": int(time.time() - self.started_at),
             "now": time.time(),
             "ui_password": bool(UI_PASSWORD),
+            "demo": self.demo,
+            "timezone": s["timezone"] or _SERVER_TZ or "",
+            "update": updates.status(),
+            "setup": {"needed": True, "again": s["setup_again"],
+                      "speakers": [{"target": c["target"], "name": c["name"]} for c in s["speakers"]]} if self.setup_needed else {"needed": False},
         }
+
+    # -- backup -------------------------------------------------------------
+
+    def backup(self):
+        """Speakers, chimes and choices. Never the token, and no addresses: a speaker goes in by its name, and is found by it again."""
+        s = self.store.data
+        speakers, sounds, room = [], [], MAX_BACKUP_SOUNDS_MB * 1024 * 1024
+        for c in s["speakers"]:
+            name = c["name"] or (None if _is_ip(c["target"]) else c["target"])
+            if name:
+                speakers.append({"name": name, "enabled": bool(c["enabled"]), "volume": c["volume"], "chime": c["sound"]})
+            else:
+                log.warning("Backup: %s has never been online, so its name isn't known and it is left out", c["target"])
+        for f in sorted(self.sounds.list(), key=lambda f: (f["name"] != s["sound"], f["size"])):   # the default first, then the small ones
+            if f["size"] > room:
+                log.warning("Backup: %s is left out, the file would be too big", f["name"])
+                continue
+            room -= f["size"]
+            sounds.append({"name": f["name"], "data": base64.b64encode(self.sounds.get(f["name"])).decode()})
+        return {"speakers": speakers, "sounds": sounds, "timezone": s["timezone"],
+                "settings": {k: s[k] for k in (*NUMBER_SETTINGS, "sound", "other_apps", "quiet")}}
+
+    def restore(self, clean):
+        """Adds what isn't here yet; what is here already wins. The choices are only taken over by an app that isn't set up."""
+        fresh = self.setup_needed and not self.store.data["setup_again"]
+        added = []
+        try:
+            for name, data in clean["sounds"]:
+                if not self.sounds.exists(name):
+                    added.append(self.sounds.add(name, data))
+            here = {x.casefold() for c in self.store.data["speakers"] for x in (c["target"], c["name"]) if x}
+            new = [{**_new_speaker(sp["name"], sp["volume"], sp["name"]), "enabled": sp["enabled"],
+                    "sound": sp["chime"] if self.sounds.exists(sp["chime"]) else None}
+                   for sp in clean["speakers"] if sp["name"].casefold() not in here]
+            patch = validate_settings(clean["settings"], self.sounds) if fresh else {}
+
+            def apply(d):
+                d["speakers"].extend(new)
+                d["quiet"].update(patch.pop("quiet", {}))
+                d.update(patch)
+                if fresh:
+                    d["timezone"] = clean["timezone"]
+            self.store.update(apply)
+        except Exception:   # all or nothing
+            for name in added:
+                _try(lambda name=name: self.sounds.delete(name))
+            raise
+        use_zone(self.store.data["timezone"])
+        if not self.demo:
+            self.sync_speakers()
+        log.info("Backup imported: %d new speaker(s), %d new chime(s)", len(new), len(added))
+        return {"speakers": len(new), "sounds": len(added)}
 
     def stop(self):
         if self.browser:
@@ -1055,12 +1486,100 @@ class Doorbell:
 
 
 # ---------------------------------------------------------------------------
+# Is there a newer version?
+# ---------------------------------------------------------------------------
+
+class Updates:
+    """Reads one public file of the project on GitHub, CHANGELOG.md: its newest "## 1.2.3" heading is the newest version, and what is
+    under it is what's new. Nothing is sent but the request itself, nothing is downloaded to run, and the app never updates itself.
+    The answer isn't trusted: one fixed address, no redirects, a size and time limit, a strict version number, plain text."""
+
+    URL = _env("UPDATE_URL", f"https://raw.githubusercontent.com/{REPO}/main/CHANGELOG.md")   # another one only for testing
+    MAX_BYTES, SECONDS = 512 * 1024, 10
+    HEADING = re.compile(r"^## +(\d{1,4})\.(\d{1,4})\.(\d{1,4})\s*$", re.M)
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    def __init__(self):
+        self.latest, self.notes, self.checked_at, self.error = None, "", None, None
+        self._lock = threading.Lock()
+
+    def status(self):
+        return {"current": VERSION, "latest": self.latest, "notes": self.notes, "checked_at": self.checked_at, "error": self.error,
+                "newer": bool(self.latest and self._parts(self.latest) > self._parts(VERSION))}
+
+    @staticmethod
+    def _parts(version):
+        return tuple(int(n) for n in version.split("."))
+
+    def _read(self):
+        request_ = urllib.request.Request(self.URL, headers={"User-Agent": "doorbell"})
+        deadline, body = time.monotonic() + self.SECONDS, b""
+        with urllib.request.build_opener(self._NoRedirect).open(request_, timeout=self.SECONDS) as answer:
+            while chunk := answer.read1(65536):
+                body += chunk
+                if len(body) > self.MAX_BYTES:
+                    raise ValueError("The answer was too long")
+                if time.monotonic() > deadline:
+                    raise TimeoutError
+        return body.decode("utf-8", "replace")
+
+    def check(self):
+        """At most once a minute."""
+        with self._lock:
+            if self.checked_at and time.time() - self.checked_at < 60:
+                return self.status()
+            try:
+                text = self._read()
+                found = [(tuple(map(int, m.groups())), m.end()) for m in self.HEADING.finditer(text)]
+                if not found:
+                    raise ValueError("GitHub sent no version number")
+                self.latest, self.error = ".".join(map(str, max(found)[0])), None
+                self.notes = self._plain("\n\n".join(
+                    ".".join(map(str, v)) + "\n" + re.split(r"^## ", text[end:], maxsplit=1, flags=re.M)[0].strip()
+                    for v, end in found if v > self._parts(VERSION)))
+            except urllib.error.HTTPError as e:
+                self.error = f"GitHub answered {e.code}"
+            except (OSError, http.client.HTTPException):   # no network, no answer in time, a broken one
+                self.error = "Couldn't reach GitHub"
+            except ValueError as e:
+                self.error = str(e)
+            self.checked_at = time.time()
+            return self.status()
+
+    @staticmethod
+    def _plain(text):
+        text = re.sub(r"\*\*|`", "", text)
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+        return re.sub(r"\n {2,}", " ", text)[:4000]
+
+    def start(self, enabled):
+        def loop():
+            time.sleep(60)
+            while True:
+                if enabled() and time.time() - (self.checked_at or 0) > 23 * 3600:
+                    self.check()
+                time.sleep(3600)
+        threading.Thread(target=loop, name="updates", daemon=True).start()
+
+
+updates = Updates()
+
+
+# ---------------------------------------------------------------------------
 # Web server
 # ---------------------------------------------------------------------------
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
-bell = Doorbell()
+try:
+    bell = Doorbell()
+except PermissionError as e:
+    who = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "this user"
+    sys.exit(f"Doorbell can't write to its data folder ({DATA_DIR}): {e.strerror}. It runs as {who}.\n"
+             f"Give the folder to that user on the server:   chown -R {who} <the folder you mapped to {DATA_DIR}>")
 
 # speakers, webhooks and the home-screen icon fetch must work without the UI password
 OPEN_PATHS = ("/doorbell", "/sounds/", "/health", "/icons/", "/apple-touch-icon", "/manifest.webmanifest", "/favicon")
@@ -1104,6 +1623,9 @@ wrong_passwords = RateLimit(10, 300)
 wrong_tokens = RateLimit(10, 60)
 webhook_calls = RateLimit(120, 60)
 api_writes = RateLimit(300, 60)
+api_reads = RateLimit(600, 60)
+costly_calls = RateLimit(30, 60)   # what makes the server do a lot
+COSTLY_PATHS = ("/api/setup", "/api/reset", "/api/backup", "/api/update/check")
 
 
 def _bad(msg, code=400):
@@ -1170,6 +1692,10 @@ def _guard():
             return _bad("Refused: sent by another website", 403)
         if not api_writes.hit(request.remote_addr):
             return _too_many(api_writes)
+    elif request.path.startswith("/api/") and not api_reads.hit(request.remote_addr):
+        return _too_many(api_reads)
+    if request.path in COSTLY_PATHS and not costly_calls.hit(request.remote_addr):
+        return _too_many(costly_calls)
     return None
 
 
@@ -1188,8 +1714,13 @@ def _security_headers(resp):
     return resp
 
 
-def _json_body():
-    data = request.get_json(force=True)
+def _json_body(max_mb=1):
+    with contextlib.suppress(AttributeError):   # before Flask 3.1 there is only the app's own limit
+        request.max_content_length = max_mb * 1024 * 1024
+    try:
+        data = request.get_json(force=True)
+    except RecursionError:   # thousands of brackets inside each other
+        raise BadRequest("That isn't something the app can read") from None
     if data is not None and not isinstance(data, dict):
         raise BadRequest("Expected a JSON object")
     return data or {}
@@ -1197,7 +1728,7 @@ def _json_body():
 
 @app.errorhandler(413)
 def _too_big(_e):
-    return _bad(f"File is too big (max {MAX_UPLOAD_MB} MB)", 413)
+    return _bad(f"File is too big (max {(request.max_content_length or 0) // (1024 * 1024)} MB)", 413)
 
 
 @app.errorhandler(HTTPException)
@@ -1289,7 +1820,14 @@ def _content_policy():
 
 
 @app.route("/")
+@app.route("/setup")
 def index():
+    """One page at two addresses: which one is right depends on whether the app has been set up."""
+    wanted = "/setup" if bell.setup_needed else "/"
+    if request.path != wanted:
+        resp = redirect(wanted, 302)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
     resp = send_from_directory(STATIC_DIR, "index.html")
     resp.headers["Cache-Control"] = "no-cache"
     resp.headers["Content-Security-Policy"] = _content_policy()
@@ -1441,6 +1979,13 @@ def manifest():
     return Response(json.dumps(data), mimetype="application/manifest+json")
 
 
+@app.route("/world-map.json")
+def world_map():
+    resp = send_from_directory(STATIC_DIR, "world-map.json")
+    resp.headers["Cache-Control"] = "private, max-age=604800"
+    return resp
+
+
 @app.route("/api/state")
 def api_state():
     return jsonify(bell.state())
@@ -1448,10 +1993,16 @@ def api_state():
 
 @app.route("/api/settings", methods=["PUT"])
 def api_settings():
+    body = _json_body()
+    demo = body.pop("demo", None)
     try:
-        clean = validate_settings(_json_body(), bell.sounds)
+        clean = validate_settings(body, bell.sounds)
     except ValueError as e:
         return _bad(str(e))
+    if demo is not None:
+        bell.set_demo(bool(demo))
+    if not clean:
+        return jsonify(bell.state())
 
     def apply(d):
         for k, v in clean.items():
@@ -1460,10 +2011,121 @@ def api_settings():
             else:
                 d[k] = v
     bell.store.update(apply)
-    if "host_ip" in clean:
-        bell._auto_ip = None
+    if "timezone" in clean:
+        use_zone(clean["timezone"])
     log.info("Settings changed: %s", ", ".join(clean))
     return jsonify(bell.state())
+
+
+@app.route("/api/setup", methods=["POST"])
+def api_setup():
+    if not bell.setup_needed:
+        return _bad("The app is already set up", 409)
+    try:
+        bell.finish_setup(_json_body())
+    except ValueError as e:
+        return _bad(str(e))
+    return jsonify(ok=True)
+
+
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    """{"what": "setup"}: the setup page again, with everything kept. {"what": "everything", "confirm": "ERASE"}: as if newly installed."""
+    body = _json_body()
+    if body.get("what") == "setup":
+        bell.setup_again()
+    elif body.get("what") != "everything":
+        return _bad("Pick what to reset")
+    elif body.get("confirm") != "ERASE":
+        return _bad("Type ERASE to confirm")
+    else:
+        bell.erase()
+    return jsonify(ok=True)
+
+
+@app.route("/api/update")
+def api_update():
+    return jsonify(updates.status())
+
+
+@app.route("/api/update/check", methods=["POST"])
+def api_update_check():
+    return jsonify(updates.check())
+
+
+BACKUP_FORMAT, BACKUP_VERSION = "doorbell-backup", 1
+SECRET_NAME = re.compile(r"pass(word|wd)?|token|secret|api_?key|credential|auth|cookie|e-?mail|target|host", re.I)
+
+
+def _no_secrets(value):
+    """A second pair of eyes: a field that sounds like a secret or an address stops the export."""
+    if isinstance(value, list):
+        for v in value:
+            _no_secrets(v)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if SECRET_NAME.search(k):
+                raise ValueError(f"{k} doesn't belong in a backup")
+            _no_secrets(v)
+    return value
+
+
+def _check_backup(b):
+    """Every value of a backup is looked at before anything is stored; only what is known gets through."""
+    def bad(why):
+        raise ValueError(f"This backup can't be used: {why}")
+
+    if b.get("format") != BACKUP_FORMAT:
+        bad("it wasn't made by this app")
+    if type(b.get("version")) is not int or not 1 <= b["version"] <= BACKUP_VERSION:
+        bad("it was made by a newer version of the app. Update first")
+    data = b.get("data")
+    if not isinstance(data, dict):
+        bad("it is empty")
+    speakers, sounds, seen = [], [], set()
+    lists = {k: data.get(k, []) for k in ("speakers", "sounds")}
+    if any(not isinstance(v, list) or len(v) > 200 or not all(isinstance(x, dict) for x in v) for v in lists.values()):
+        bad("a list is damaged")
+    for f in lists["sounds"]:
+        name = f.get("name")
+        if not isinstance(name, str) or Sounds.clean_name(name) != name:
+            bad("the name of a chime is damaged")
+        try:
+            sound = base64.b64decode(f.get("data"), validate=True)
+        except (TypeError, binascii.Error, ValueError):
+            bad("a chime is damaged")
+        if not 256 <= len(sound) <= MAX_UPLOAD_MB * 1024 * 1024:
+            bad("a chime is empty or too big")
+        sounds.append((name, sound))
+    for sp in lists["speakers"]:
+        if not isinstance(sp.get("name"), str):
+            bad("the name of a speaker is missing")
+        name, volume, chime = clean_target(sp["name"]), sp.get("volume"), sp.get("chime")
+        if name.casefold() not in seen:
+            seen.add(name.casefold())
+            speakers.append({"name": name, "enabled": sp.get("enabled") is not False, "chime": chime if isinstance(chime, str) else None,
+                             "volume": None if volume is None else _num(volume, 0, 1, "Volume")})
+    settings = data.get("settings", {})
+    if not isinstance(settings, dict) or not isinstance(settings.get("quiet", {}), dict):
+        bad("the settings are damaged")
+    known = (*NUMBER_SETTINGS, "other_apps", "quiet")
+    settings = {k: v for k, v in settings.items() if k in known or (k == "sound" and v in [n for n, _ in sounds])}
+    everything = type("All", (), {"exists": staticmethod(lambda name: True)})   # its chimes aren't in the library yet
+    return {"speakers": speakers, "sounds": sounds, "timezone": valid_zone(data.get("timezone", "")),
+            "settings": validate_settings(settings, everything)}
+
+
+@app.route("/api/backup", methods=["GET", "POST"])
+def api_backup():
+    if request.method == "GET":
+        body = {"format": BACKUP_FORMAT, "version": BACKUP_VERSION, "created": datetime.now().isoformat(timespec="seconds"),
+                "data": _no_secrets(bell.backup())}
+        return Response(json.dumps(body, indent=1), mimetype="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{BACKUP_FORMAT}-{body["created"][:10]}.json"'})
+    try:
+        return jsonify(bell.restore(_check_backup(_json_body(MAX_BACKUP_MB))))
+    except ValueError as e:
+        return _bad(str(e))
 
 
 @app.route("/api/pause", methods=["POST"])
@@ -1544,28 +2206,54 @@ def api_logs():
     return jsonify(lines=memlog.since(request.args.get("after", 0, type=int)))
 
 
+def listen_ports():
+    """The port the app gives out, and the others it may be asked for at. On a network of its own (Unraid's br0) or the server's, a
+    port mapping does nothing; Unraid then says in TCP_PORT_<port in the container> which one was filled in, so that works as well."""
+    ports = [PORT] if _env("PORT", "") else [PORT, DEFAULT_PORT]
+    for inside in {PORT, DEFAULT_PORT, OLD_PORT}:
+        with contextlib.suppress(ValueError):
+            ports.append(int(_env(f"TCP_PORT_{inside}", "0")))
+    free = []
+    for port in dict.fromkeys(ports):
+        if 0 < port < 65536:
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind(("0.0.0.0", port))
+                free.append(port)
+            except OSError as e:
+                log.warning("Port %d can't be used (%s)", port, e.strerror)
+    return free
+
+
 def main():
-    log.info("Doorbell %s on port %d, control panel at %s/", VERSION, PORT, bell.base_url)
-    if not bell.store.data["token"]:
+    ports = listen_ports()
+    if not ports:
+        sys.exit("No port could be opened. Set another one in PORT")
+    log.info("Doorbell %s on port %s, control panel at %s/", VERSION, " and ".join(map(str, ports)), bell.base_url)
+    if bell.setup_needed:
+        log.info("Open that address to set the app up")
+    elif not bell.store.data["token"]:
         log.info("No webhook token set: anyone on your network can ring /doorbell")
     if not UI_PASSWORD:
         log.info("No APP_PASSWORD set: anyone on your network can open the control panel")
     bell.start()
+    updates.start(lambda: bell.store.data["update_check"] and not bell.setup_needed)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         try:
             from waitress import serve
-            # a body is read in full before Flask sees it: leave room for the friendly "too big" message, not for gigabytes
-            options = {"max_request_body_size": MAX_UPLOAD_MB * 4 * 1024 * 1024}
+            # a body is read in full before Flask sees it: leave room for a backup, not for gigabytes
+            options = {"max_request_body_size": (MAX_BACKUP_MB + 4) * 1024 * 1024}
             if TRUSTED_PROXY or TRUST_PROXY:
                 # without the proxy's address anyone could send these headers, so then the Host check doesn't rely on them
                 headers = {"x-forwarded-for", "x-forwarded-proto"} | ({"x-forwarded-host"} if TRUSTED_PROXY else set())
                 options.update(trusted_proxy=TRUSTED_PROXY or "*", trusted_proxy_count=TRUST_PROXY or 1,
                                clear_untrusted_proxy_headers=True, trusted_proxy_headers=headers)
-            serve(app, host="0.0.0.0", port=PORT, threads=12, ident=None, **options)
+            serve(app, listen=" ".join(f"0.0.0.0:{p}" for p in ports), threads=12, ident=None, **options)
         except ImportError:
             log.warning("waitress not installed, using Flask's built-in server")
-            app.run(host="0.0.0.0", port=PORT, threaded=True)
+            app.run(host="0.0.0.0", port=ports[0], threaded=True)
     finally:
         bell.stop()
 
