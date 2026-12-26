@@ -1,174 +1,210 @@
-Doorbell for UniFi and Google speakers
+# Doorbell for UniFi and Google speakers
 
-Makes your UniFi doorbell ring on your Google Home, Nest and other Cast speakers. When somebody presses it, every speaker plays your chime, then goes back to exactly what it was doing: same music, same position, same volume.
+Makes your **UniFi doorbell** ring on your Google Home, Nest and other Cast speakers. When somebody presses it, every speaker plays
+your chime, then goes back to exactly what it was doing: same music, same position, same volume.
 
-UniFi Protect calls it directly through a webhook, so there is nothing to install on your UniFi console. Other doorbells work too, and so does anything else that can call a web address, such as Home Assistant, a smart button or a script.
+UniFi Protect calls it directly through a webhook, so there is nothing to install on your UniFi console. Other doorbells work too, and
+so does anything else that can call a web address, such as Home Assistant, a smart button or a script.
 
-The Home, Speakers and Settings pages
+![The Home, Speakers and Settings pages](docs/screenshot.png)
 
-Features
-Made for UniFi doorbells: one alarm in UniFi Protect connects it, see Connect your UniFi doorbell
-Rings every speaker at once and resumes what was playing, at the volume it had
-Control panel made for phones: speakers, volumes, tests, activity log, and it installs to the home screen
-Your own chimes: upload sounds, and give a speaker its own chime and volume
-Quiet hours and pause, for 30 minutes, 8 hours or until you turn it back on
-Finds speakers by itself, or add one by name or address
-No cloud and no account: everything stays on your network
-Quick start
+## Features
+
+- **Made for UniFi doorbells**: one alarm in UniFi Protect connects it, see [Connect your UniFi doorbell](#connect-your-unifi-doorbell)
+- **Rings every speaker at once** and resumes what was playing, at the volume it had
+- **Control panel** made for phones: speakers, volumes, tests, activity log, and it installs to the home screen
+- **Your own chimes**: upload sounds, and give a speaker its own chime and volume
+- **Quiet hours and pause**, for 30 minutes, 8 hours or until you turn it back on
+- **Finds speakers by itself**, or add one by name or address
+- **No cloud and no account**: everything stays on your network
+
+## Quick start
 
 You need:
 
-a Linux server on the same network as the speakers, with Docker and Docker Compose 2.24 or later
-a UniFi doorbell in UniFi Protect, or anything else that can call a web address
-at least one Google Cast speaker
-a short sound file (mp3, m4a, aac, wav, ogg, oga, opus or flac, up to 15 MB); none is included
-Docker Compose
-sh
+- a Linux server on the same network as the speakers, with [Docker](https://docs.docker.com/engine/install/) and Docker Compose 2.24 or later
+- a UniFi doorbell in UniFi Protect, or anything else that can call a web address
+- at least one Google Cast speaker
+- a short sound file (mp3, m4a, aac, wav, ogg, oga, opus or flac, up to 15 MB); none is included
+
+### Docker Compose
+
+```sh
 git clone https://github.com/TRENX-TB/Unifi-doorbell-GH.git
 cd Unifi-doorbell-GH
 cp .env.example .env        # then set at least TZ and UI_PASSWORD
 docker compose up --build -d
+```
 
-Open http://<server>:5000, then:
+Open `http://<server>:5000`, then:
 
-Chimes: upload a sound.
-Speakers: add the ones that were found, or type a name or an address.
-Home: tap the bell to test.
+1. **Chimes**: upload a sound.
+2. **Speakers**: add the ones that were found, or type a name or an address.
+3. **Home**: tap the bell to test.
 
-Then connect your UniFi doorbell.
+Then [connect your UniFi doorbell](#connect-your-unifi-doorbell).
 
-Docker without Compose
-sh
+### Docker without Compose
+
+```sh
 docker build -t doorbell:local .
 docker run -d --name doorbell --restart unless-stopped \
   --network host --env-file .env \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   -v doorbell-data:/app/data \
   doorbell:local
-Connect your UniFi doorbell
+```
 
-First, open Settings → Webhook in Doorbell. Generate a token, because without one anyone on your network can ring, then copy the address. It looks like this:
+### Connect your UniFi doorbell
 
+First, open **Settings → Webhook** in Doorbell. Generate a token, because without one anyone on your network can ring, then copy the
+address. It looks like this:
+
+```
 http://<server>:5000/doorbell?token=<your token>
+```
 
 Then, in UniFi Protect:
 
-Open the Alarm Manager and create an alarm.
-As the trigger, choose the doorbell ring, under Activity.
-As the scope, choose your doorbell.
-As the action, choose Webhook, then Custom Webhook, and paste the address.
-Save it and press your doorbell. The ring shows up under Activity in Doorbell.
+1. Open the **Alarm Manager** and create an alarm.
+2. As the trigger, choose the doorbell **ring**, under **Activity**.
+3. As the scope, choose your doorbell.
+4. As the action, choose **Webhook**, then **Custom Webhook**, and paste the address.
+5. Save it and press your doorbell. The ring shows up under **Activity** in Doorbell.
 
-The names can differ a little between versions of UniFi Protect. The standard GET request is fine, and POST works too. To keep the token out of the address, and so out of proxy logs, add the header X-Doorbell-Token: <your token> in the webhook's advanced settings instead.
+The names can differ a little between versions of UniFi Protect. The standard GET request is fine, and POST works too. To keep the token
+out of the address, and so out of proxy logs, add the header `X-Doorbell-Token: <your token>` in the webhook's advanced settings
+instead.
 
-Other doorbells
+### Other doorbells
 
 Have your doorbell, Home Assistant or script call the same address with GET or POST.
 
-Keep the data in a folder
+### Keep the data in a folder
 
-To use a folder instead of a named volume, for example on Unraid, give it to the container's user and mount it on /app/data:
+To use a folder instead of a named volume, for example on Unraid, give it to the container's user and mount it on `/app/data`:
 
-sh
+```sh
 mkdir -p /path/to/doorbell && chown -R 1000:1000 /path/to/doorbell
 docker run ... -v /path/to/doorbell:/app/data ...
+```
 
-For its icon on Unraid's Docker page, edit the container, switch to the advanced view and set Icon URL to http://<server>:5000/icons/unraid.png. If a question mark shows, wait until Doorbell is running and click Check for Updates.
+For its icon on Unraid's Docker page, edit the container, switch to the advanced view and set **Icon URL** to
+`http://<server>:5000/icons/unraid.png`. If a question mark shows, wait until Doorbell is running and click **Check for Updates**.
 
-Without host networking
+### Without host networking
 
-Docker Desktop on macOS and Windows, or a server where you don't want host networking, needs a published port. Create compose.override.yaml:
+Docker Desktop on macOS and Windows, or a server where you don't want host networking, needs a published port. Create
+`compose.override.yaml`:
 
-yaml
+```yaml
 services:
   doorbell:
     network_mode: !reset null
     ports: ["5000:5000"]
+```
 
-Speakers can't be found by themselves this way. Add them by IP address, and set the host IP in the control panel (or HOST_IP in .env before the first start) to your server's own address on the network, because the speakers fetch the chime from there.
+Speakers can't be found by themselves this way. Add them by IP address, and set the host IP in the control panel (or `HOST_IP` in `.env`
+before the first start) to your server's own address on the network, because the speakers fetch the chime from there.
 
-Settings
+## Settings
 
-Everything is optional. Compose reads these from .env; .env.example has the same list with examples.
+Everything is optional. Compose reads these from `.env`; [`.env.example`](.env.example) has the same list with examples.
 
-Read at every start
+**Read at every start**
 
-Variable	Default	What it does
-TZ	Etc/UTC	Time zone for quiet hours and the log
-PORT	5000	Port of the control panel and the webhook, above 1023
-UI_PASSWORD	none	Password for the control panel; any user name works. Recommended
-ALLOWED_HOSTS	none	Host names the control panel answers to, separated by commas. IP addresses and local names always work
-TRUSTED_PROXY	none	Address of your reverse proxy, whose X-Forwarded-* headers are then believed
-FRAME_ANCESTORS	self	Who may embed the control panel: self, none or a list of addresses
-DATA_DIR	/app/data in Docker, else data next to main.py	Folder for settings and sounds. compose.yaml sets it
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `TZ` | `Etc/UTC` | Time zone for quiet hours and the log |
+| `PORT` | `5000` | Port of the control panel and the webhook, above 1023 |
+| `UI_PASSWORD` | none | Password for the control panel; any user name works. Recommended |
+| `ALLOWED_HOSTS` | none | Host names the control panel answers to, separated by commas. IP addresses and local names always work |
+| `TRUSTED_PROXY` | none | Address of your reverse proxy, whose `X-Forwarded-*` headers are then believed |
+| `FRAME_ANCESTORS` | `self` | Who may embed the control panel: `self`, `none` or a list of addresses |
+| `DATA_DIR` | `/app/data` in Docker, else `data` next to `main.py` | Folder for settings and sounds. `compose.yaml` sets it |
 
-Only for the first start. After that the control panel is in charge.
+**Only for the first start.** After that the control panel is in charge.
 
-Variable	Default	What it does
-SPEAKERS	none	Speakers by address or name, separated by commas, each with an optional volume: 192.0.2.10,Kitchen speaker=0.5
-HOST_IP	auto	Address the speakers fetch the chime from
-DOORBELL_TOKEN	none	Secret for the webhook. Make one with openssl rand -hex 16
-CHIME_VOLUME	0.8	Volume of the chime, 0 to 1
-SOUND_FILE	doorbell.mp3	File name of the chime
-QUIET_HOURS	none	For example 22:00-07:00
-QUIET_VOLUME	0.4	Volume during quiet hours
-DEBOUNCE_SECONDS	3	Presses this soon after the last one are ignored
-OTHER_APPS	interrupt	For a speaker playing from an app such as Spotify: interrupt it or skip the speaker
-RESUME_REWIND_SECONDS	2	How much earlier music starts again after the chime
-MAX_CHIME_SECONDS	30	Longest time a chime may play
-Security
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `SPEAKERS` | none | Speakers by address or name, separated by commas, each with an optional volume: `192.0.2.10,Kitchen speaker=0.5` |
+| `HOST_IP` | `auto` | Address the speakers fetch the chime from |
+| `DOORBELL_TOKEN` | none | Secret for the webhook. Make one with `openssl rand -hex 16` |
+| `CHIME_VOLUME` | `0.8` | Volume of the chime, 0 to 1 |
+| `SOUND_FILE` | `doorbell.mp3` | File name of the chime |
+| `QUIET_HOURS` | none | For example `22:00-07:00` |
+| `QUIET_VOLUME` | `0.4` | Volume during quiet hours |
+| `DEBOUNCE_SECONDS` | `3` | Presses this soon after the last one are ignored |
+| `OTHER_APPS` | `interrupt` | For a speaker playing from an app such as Spotify: `interrupt` it or `skip` the speaker |
+| `RESUME_REWIND_SECONDS` | `2` | How much earlier music starts again after the chime |
+| `MAX_CHIME_SECONDS` | `30` | Longest time a chime may play |
 
-Doorbell is made for a home network. Don't put it directly on the internet.
+## Security
 
-Set UI_PASSWORD and a webhook token. Neither is on by default, and the log reminds you.
-/doorbell, /sounds/, /doorbell.mp3, /health and the icons stay open even with a password, because speakers and doorbells can't log in.
-The app speaks plain HTTP, so the password and the token can be read on the way. For access from outside, use a VPN, or a reverse proxy with HTTPS. Let the proxy send Strict-Transport-Security, and set ALLOWED_HOSTS and TRUSTED_PROXY. Keep HOST_IP a local address, since speakers can't always reach the proxy.
-Already built in: a check against requests from other websites, a content security policy, limits on password guesses and request rates, and a container without root rights or a writable system.
+Doorbell is made for a home network. **Don't put it directly on the internet.**
 
-Found a weakness? See SECURITY.md. Please don't open a public issue for it.
+- Set `UI_PASSWORD` and a webhook token. Neither is on by default, and the log reminds you.
+- `/doorbell`, `/sounds/`, `/doorbell.mp3`, `/health` and the icons stay open even with a password, because speakers and doorbells can't
+  log in.
+- The app speaks plain HTTP, so the password and the token can be read on the way. For access from outside, use a VPN, or a reverse
+  proxy with HTTPS. Let the proxy send `Strict-Transport-Security`, and set `ALLOWED_HOSTS` and `TRUSTED_PROXY`. Keep `HOST_IP` a local
+  address, since speakers can't always reach the proxy.
+- Already built in: a check against requests from other websites, a content security policy, limits on password guesses and request
+  rates, and a container without root rights or a writable system.
 
-Updating
-sh
+Found a weakness? See [SECURITY.md](SECURITY.md). Please don't open a public issue for it.
+
+## Updating
+
+```sh
 git pull
 docker compose build --pull
 docker compose up -d
+```
 
-Settings and sounds are in the doorbell-data volume and stay. To save a copy of them:
+Settings and sounds are in the `doorbell-data` volume and stay. To save a copy of them:
 
-sh
+```sh
 docker run --rm -v unifi-doorbell-gh_doorbell-data:/data:ro -v "$PWD":/backup busybox tar czf /backup/doorbell-data.tar.gz -C /data .
+```
 
 That file contains your webhook token, so keep it private.
 
-Dependencies
+### Dependencies
 
-requirements.in names the packages the app needs. requirements.txt holds the exact versions with their checksums, and is made from it. Dependabot proposes updates every week, and CI tests and scans each one. To do it yourself, with Python 3.13:
+`requirements.in` names the packages the app needs. `requirements.txt` holds the exact versions with their checksums, and is made from
+it. Dependabot proposes updates every week, and CI tests and scans each one. To do it yourself, with Python 3.13:
 
-sh
+```sh
 pip install pip-tools
 pip-compile --upgrade --generate-hashes --strip-extras requirements.in
 docker compose up --build -d
-Development
+```
 
-Needs Python 3.11 or later. There is nothing to build: the server is main.py, the page is static/index.html.
+## Development
 
-sh
+Needs Python 3.11 or later. There is nothing to build: the server is `main.py`, the page is `static/index.html`.
+
+```sh
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python main.py                                        # http://localhost:5000
 for t in tests/test_*.py; do python "$t" || break; done
+```
 
 The tests use simulated speakers, so they need no hardware and ring nothing.
 
-Contributing
+## Contributing
 
 Issues and pull requests are welcome.
 
-For anything larger than a fix, open an issue first.
-Keep a pull request to one subject, and add a test when you change how the server behaves.
-Run the tests. CI runs them again inside the image.
-Don't add packages or outside requests without discussing it first.
-Leave real addresses, tokens and names out of code, logs and screenshots. 192.0.2.x is meant for examples.
-Licence
+- For anything larger than a fix, open an issue first.
+- Keep a pull request to one subject, and add a test when you change how the server behaves.
+- Run the tests. CI runs them again inside the image.
+- Don't add packages or outside requests without discussing it first.
+- Leave real addresses, tokens and names out of code, logs and screenshots. `192.0.2.x` is meant for examples.
 
-MIT. The glass effect builds on open-source work credited in THIRD_PARTY.md. Not connected with Google, Apple or Ubiquiti; their product names belong to them.
+## Licence
+
+[MIT](LICENSE). The glass effect builds on open-source work credited in [THIRD_PARTY.md](THIRD_PARTY.md). Not connected with Google, Apple
+or Ubiquiti; their product names belong to them.
