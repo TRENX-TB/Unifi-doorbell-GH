@@ -9,7 +9,7 @@ Remove names, addresses and your token from anything you paste. Security problem
 
 ## Working on it
 
-"Development" in the [README](README.md#development) says how to run it and its tests. They use simulated speakers, so they need no
+["How it is put together"](README.md#how-it-is-put-together) in the README says how to run it and its tests. They use simulated speakers, so they need no
 hardware and ring nothing.
 
 ## Pull requests
