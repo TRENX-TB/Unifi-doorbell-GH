@@ -1,5 +1,5 @@
 # ---- build: the Python packages, in a folder of their own ----
-FROM python:3.13-slim-trixie AS build
+FROM python:3.15-slim-trixie AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 WORKDIR /build
 COPY requirements.txt .
@@ -7,7 +7,7 @@ RUN python -m venv --without-pip /venv \
  && pip --python /venv/bin/python install --require-hashes -r requirements.txt
 
 # ---- the image itself ----
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 LABEL org.opencontainers.image.title="Doorbell" \
       org.opencontainers.image.description="Rings Google Cast speakers from a webhook, then puts them back as they were" \
       org.opencontainers.image.licenses="MIT"
