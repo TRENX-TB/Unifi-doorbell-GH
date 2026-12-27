@@ -76,6 +76,35 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+  publish:
+    # The image that Unraid and others download. Only from main, and only after every check above has passed. The weekly run
+    # publishes it again with the newest security fixes of the system underneath.
+    needs: image
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/trenx-tb/doorbell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build it and publish it as latest and by its version
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}   # made by GitHub for this run only
+        run: |
+          version=$(sed -n 's/^VERSION = "\([0-9.]*\)".*/\1/p' main.py)
+          test -n "$version"
+          docker build --pull --label "org.opencontainers.image.version=$version" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$version" -t "$IMAGE:latest" .
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$version"
+          docker push "$IMAGE:latest"
+          docker logout ghcr.io
+
   new-dependencies:
     # stops a pull request that brings in a package with a known weakness (free on public repositories only)
     if: ${{ github.event_name == 'pull_request' && !github.event.repository.private }}

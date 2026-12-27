@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>doorbell</Name>
-  <Repository>doorbell:latest</Repository>
-  <Registry/>
+  <Repository>ghcr.io/trenx-tb/doorbell:latest</Repository>
+  <Registry>https://github.com/TRENX-TB/Unifi-doorbell-GH/pkgs/container/doorbell</Registry>
   <Network>host</Network>
   <MyIP/>
   <Shell>bash</Shell>
@@ -12,7 +12,7 @@
   <Overview>Hear your UniFi doorbell on your Google Home and Nest speakers. When somebody presses the doorbell, UniFi Protect calls this app, and it plays your chime on every speaker, then puts the volume back and carries on with the music. A setup page finds your speakers on the first start.</Overview>
   <Category>HomeAutomation: Tools:</Category>
   <WebUI>http://[IP]:[PORT:24727]/</WebUI>
-  <TemplateURL/>
+  <TemplateURL>https://raw.githubusercontent.com/TRENX-TB/Unifi-doorbell-GH/main/unraid/doorbell.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/TRENX-TB/Unifi-doorbell-GH/main/static/icons/unraid.png</Icon>
   <ExtraParams>--restart=unless-stopped --user=99:100 --read-only --tmpfs=/tmp --cap-drop=ALL --security-opt=no-new-privileges:true</ExtraParams>
   <PostArgs/>
@@ -20,7 +20,7 @@
   <DateInstalled/>
   <DonateText/>
   <DonateLink/>
-  <Requires>Build the image on the Unraid server first: see "Unraid" in the README.</Requires>
+  <License>MIT</License>
 
   <Config Name="Web UI Port" Target="24727" Default="24727" Mode="tcp" Description="Port for the web app and the doorbell's webhook. On a custom network (br0) the app has an IP address of its own: open http://THAT-IP:24727." Type="Port" Display="always" Required="true" Mask="false">24727</Config>
   <Config Name="Appdata" Target="/app/data" Default="/mnt/user/appdata/doorbell" Mode="rw" Description="Settings (settings.json, with the webhook token) and your chimes." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/doorbell</Config>

@@ -11,6 +11,7 @@ FROM python:3.15-slim-trixie
 LABEL org.opencontainers.image.title="Doorbell" \
       org.opencontainers.image.description="Rings Google Cast speakers from a webhook, then puts them back as they were" \
       org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.source="https://github.com/TRENX-TB/Unifi-doorbell-GH" \
       net.unraid.docker.webui="http://[IP]:[PORT:24727]/" \
       net.unraid.docker.icon="https://raw.githubusercontent.com/TRENX-TB/Unifi-doorbell-GH/main/static/icons/unraid.png"
 # The app never needs pip, and the packages bundled inside it would only add weaknesses to the image
