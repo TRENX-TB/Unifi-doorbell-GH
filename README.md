@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Hear your UniFi doorbell on your Google Home and Nest speakers.</b><br>
-  Self-hosted in one small Docker container. Made for iPhone and iPad.
+  Self-hosted in one small Docker container.
 </p>
 
 <p align="center">
