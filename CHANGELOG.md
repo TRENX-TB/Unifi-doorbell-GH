@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.2
+
+- **A simpler top bar:** the moon button is gone. It looked like a theme switch but paused the doorbell, and the Home page already does that.
+  Dark Mode is under Settings, as before.
+- **No more haptics:** the vibration, and its switch in the settings, are removed.
+
 ## 3.3.1
 
 - Security tidy-up after the first code scan: only the app's own messages can reach the browser when something goes wrong, and file names

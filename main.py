@@ -78,7 +78,7 @@ from pychromecast.socket_client import (
     ConnectionStatusListener,
 )
 
-VERSION = "3.3.1"   # also the newest heading in CHANGELOG.md: that is what the update checker of others reads
+VERSION = "3.3.2"   # also the newest heading in CHANGELOG.md: that is what the update checker of others reads
 REPO = "TRENX-TB/Unifi-doorbell-GH"
 
 # ---------------------------------------------------------------------------
