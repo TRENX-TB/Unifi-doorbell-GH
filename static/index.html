@@ -26,6 +26,7 @@
     d.dataset.icons = g('icons', 'color');
     d.dataset.size = g('size', 'regular');
     d.style.setProperty('--glass-blur', 2 * Math.min(9, parseFloat(g('blur2', '6')) || 0) + 'px');
+    if (g('apptheme', '') === 'colourful') d.classList.add('colourful', g('mood', '') === 'off' ? 'mood-off' : 'mood-cool');
     document.getElementById('meta-theme-color').setAttribute('content', d.classList.contains('dark') ? '#000000' : '#f2f2f7');
   } catch (e) {}
 })();
@@ -559,6 +560,47 @@ a.row { color: inherit; text-decoration: none; }   /* links among the rows */
 .tz-zoom { position: absolute; left: 10px; bottom: 10px; width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center; background: var(--cell); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .tz-zoom [data-icon], .tz-zoom svg { width: 18px; height: 18px; }
 .tz-map + .row { cursor: pointer; }
+
+/* ============================== THEME: Colourful ============================== */
+/* Only the page is coloured: one flat, soft shade of your accent colour, grey while something is wrong (html.mood-off).
+   Cards stay standard panels and the glass is never tinted; it just shows what's behind it. */
+@property --mbg { syntax: '<color>'; inherits: true; initial-value: #2d543d; }
+html.colourful { --bg: var(--mbg); --mbg: var(--page); --accent: var(--soft); }
+html.colourful.dark { --mbg: var(--deep); --cell: #38383c; }   /* cards one neutral step off Dark's, so they stand clear of the colour */
+html.colourful.mood-off { --mbg: #8a8c94; } html.colourful.dark.mood-off { --mbg: #1e1f24; }
+html.colourful body { transition: background-color .35s ease; }
+html.mood-fade { transition: --mbg .294s ease; } html:is(.mood-fade, .mood-snap) body { transition: none; }
+/* the icon tiles keep their colours, toned down to go with the page */
+@supports (color: color-mix(in oklab, red, blue)) {
+  html.colourful:not([data-icons="mono"]) .tile { background: color-mix(in oklab, var(--t, rgb(var(--accent))) 82%, #8e8e93); }
+}
+/* text that sits straight on the colour is white in both styles */
+html.colourful :is(.large-title, #header-title, .title-link, .section-label, .section-label button, .section-foot, .sc-empty, .edit-footer .hint, .edit-footer button, .wiz-text, .wiz-skip) { color: #fff; }
+html.colourful:not(.dark) #header-title { color: var(--label); }   /* over white cards the strip turns pale */
+html.colourful :is(.section-label, .section-foot, .wiz-text) { opacity: .94; }
+html.colourful .section-label button { font-weight: 600; }
+/* Text in the accent colour gets a light tint of it, or a deep shade in the Light style: on the grey buttons it reads better, and on the
+   glass (the chosen tab, and the lens, which takes its colour from a bare <i> it puts in the body) the accent would melt into the page */
+html.colourful.dark :is(#ios-tabbar, #header-ctrls, body > i, .fill-btn, .chip:not(.tint-btn, .is-active), .accent, .check) { --accent: var(--lit); }
+html.colourful:not(.dark) :is(#ios-tabbar, #header-ctrls, body > i, .fill-btn, .chip:not(.tint-btn, .is-active), .accent, .check) { --accent: var(--ink); }
+html.colourful:not(.dark) #app-header { --ios-green: 0 104 44; }
+/* One row per accent, all of about the same lightness and strength, so no colour shouts louder than another. To add one: a row here
+   and its name in ACCENTS. --soft: the accent in this theme · --deep, --page: the page in the Dark and the Light style ·
+   --lit, --ink: accent-coloured text in those two */
+html                         { --soft: 103 196 116; --deep: #2d543d; --page: #4a8662; --lit: 142 229 159; --ink: 0 97 38; }   /* green, the default */
+html[data-accent="blue"]     { --soft: 64 133 220; --deep: #2f4d6c; --page: #4c7bab; --lit: 168 206 255; --ink: 0 75 150; }
+html[data-accent="indigo"]   { --soft: 95 101 195; --deep: #424470; --page: #6a6eab; --lit: 193 197 254; --ink: 67 57 160; }
+html[data-accent="purple"]   { --soft: 174 111 209; --deep: #564064; --page: #89689e; --lit: 227 182 255; --ink: 105 40 138; }
+html[data-accent="pink"]     { --soft: 222 94 109; --deep: #6c3c4d; --page: #b06680; --lit: 254 178 191; --ink: 142 13 60; }
+html[data-accent="red"]      { --soft: 223 101 88; --deep: #6f3d39; --page: #b7665f; --lit: 254 181 174; --ink: 144 16 26; }
+html[data-accent="orange"]   { --soft: 238 162 72; --deep: #694430; --page: #bc784a; --lit: 254 192 128; --ink: 118 69 0; }
+html[data-accent="yellow"]   { --soft: 241 202 86; --deep: #5f4f2c; --page: #a8823c; --lit: 250 216 111; --ink: 97 78 0; }
+html[data-accent="teal"]     { --soft: 73 167 185; --deep: #1f5359; --page: #38848c; --lit: 69 225 250; --ink: 3 84 96; }
+html[data-accent="graphite"] { --soft: 139 139 143; --deep: #46474c; --page: #707178; --lit: 207 209 214; --ink: 75 77 84; }
+/* grey controls that sit straight on the colour would sink into it */
+html.colourful :is(#act-seg, .ss-field, .ss-cancel) { background: var(--cell); }
+html.colourful:not(.dark) #act-seg .seg-thumb { background: var(--bg); } html.colourful:not(.dark) #act-seg button[aria-pressed="true"] { color: #fff; }
+html.colourful .wiz-steps i { background: rgba(255,255,255,.3); } html.colourful .wiz-steps i.on { background: #fff; }
 </style>
 </head>
 <body>
@@ -843,7 +885,14 @@ a.row { color: inherit; text-decoration: none; }   /* links among the rows */
         <div>
           <div class="section-label"><span>Appearance</span></div>
           <div class="card overflow-hidden iconed" id="appearance-card">
-            <button class="row" onclick="toggleTheme()"><span class="row-lead"><span class="tile" style="--t:#3a3a3c"><span data-icon="moon"></span></span><span class="row-label">Dark Mode</span></span><span id="sw-dark" class="switch" role="switch" aria-checked="true"><span class="knob"></span></span></button>
+            <div class="row block">
+              <span class="row-lead"><span class="tile" style="--t:#3a3a3c"><span data-icon="moon"></span></span><span class="row-label">Theme</span></span>
+              <div id="seg-theme" class="seg" style="--n:3"><span class="seg-thumb"></span><button data-v="light">Light</button><button data-v="dark">Dark</button><button data-v="colourful">Colourful</button></div>
+            </div>
+            <div class="row block hidden" id="row-ctone">
+              <span class="row-lead"><span class="tile" style="--t:#2f7cf6"><span data-icon="palette"></span></span><span class="row-label">Colourful Style</span></span>
+              <div id="seg-ctone" class="seg" style="--n:2"><span class="seg-thumb"></span><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
+            </div>
             <div class="row block">
               <span class="row-lead"><span class="tile" style="--t:#0a84ff"><span data-icon="textsize"></span></span><span class="row-label">Display Size</span></span>
               <div id="seg-size" class="seg" style="--n:3"><span class="seg-thumb"></span>
@@ -1148,13 +1197,44 @@ function applyTheme(theme) {
   const dark = theme === 'dark';
   document.documentElement.classList.toggle('dark', dark);
   paintClassic();
-  setSwitchId('sw-dark', dark);
-  $i('meta-theme-color')?.setAttribute('content', dark ? '#000000' : '#f2f2f7');
+  syncTheme();
 }
-function toggleTheme() {
-  const next = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
-  sset('db_theme', next);
-  applyTheme(next);
+/* Light, Dark or Colourful. Colourful has its own style, Light or Dark, and colours only the page: a soft shade of your accent colour,
+   or grey while something is wrong. */
+const colourful = () => html.classList.contains('colourful');
+const currentTheme = () => (colourful() ? 'colourful' : html.classList.contains('dark') ? 'dark' : 'light');
+const colourTone = () => (sget('db_ctone', 'dark') === 'light' ? 'light' : 'dark');
+function setTheme(t) {
+  if (t === 'colourful') setMood(mood, true);   // the colour first, so turning Colourful on doesn't glide from an old one
+  html.classList.toggle('colourful', t === 'colourful');
+  const base = t === 'colourful' ? colourTone() : t;
+  sset('db_theme', base); sset('db_apptheme', t); applyTheme(base);
+}
+function setTone(v) {
+  sset('db_ctone', v);
+  if (colourful()) { sset('db_theme', v); applyTheme(v); }
+}
+function syncTheme() {
+  for (const [id, v] of [['seg-theme', currentTheme()], ['setup-theme', currentTheme()], ['seg-ctone', colourTone()], ['setup-tone', colourTone()]]) if ($i(id)) setSeg($i(id), v);
+  $i('row-ctone').classList.toggle('hidden', !colourful());
+  // the status bar takes the page's colour
+  const page = colourful() ? getComputedStyle(html).getPropertyValue('--mbg').trim() : html.classList.contains('dark') ? '#000000' : '#f2f2f7';
+  if (page) $i('meta-theme-color').setAttribute('content', page);
+}
+/* 'cool': your accent colour. 'off': grey, for a fault or no server. Nothing: not known yet, so it stays as it is. */
+let mood = sget('db_mood', '') === 'off' ? 'off' : 'cool', moodTimer = 0, moodSettled = false;
+function setMood(m, force) {
+  if (!m) return;
+  const changed = !html.classList.contains(`mood-${m}`), fade = colourful() && changed && moodSettled && canAnimate();
+  moodSettled ||= !force;
+  if (!force && !changed) return;
+  if (fade) {   // glides once; the glass and the status bar catch up after it
+    clearTimeout(moodTimer); html.classList.add('mood-fade');
+    moodTimer = setTimeout(() => { html.classList.remove('mood-fade'); syncTheme(); GLens.recap(); }, 364);
+  }
+  mood = m; sset('db_mood', m);
+  for (const x of ['cool', 'off']) html.classList.toggle(`mood-${x}`, x === m);
+  if (!fade && colourful() && changed) { html.classList.add('mood-snap'); requestAnimationFrame(() => { syncTheme(); requestAnimationFrame(() => html.classList.remove('mood-snap')); }); }
 }
 function renderAccentPicker() {
   const cur = document.documentElement.dataset.accent || 'green';
@@ -1166,6 +1246,7 @@ function setAccent(k) {
   document.documentElement.dataset.accent = k;
   sset('db_accent', k);
   renderAccentPicker();
+  syncTheme();
 }
 function toggleMonoIcons() {
   const mono = document.documentElement.dataset.icons !== 'mono';
@@ -1690,9 +1771,9 @@ function resetAppearance() {
   }
   resetDisarm();
   const step = (f) => { try { f(); } catch (err) { console.warn('reset step failed', err); } };
-  ['theme', 'accent', 'glass', 'tint', 'icons', 'size', 'blur2', 'refract', 'refract_amt2', 'refract_smooth2', 'perf', 'perf_prev'].forEach((k) => { try { localStorage.removeItem('db_' + k); } catch (e) {} });
+  ['theme', 'apptheme', 'ctone', 'accent', 'glass', 'tint', 'icons', 'size', 'blur2', 'refract', 'refract_amt2', 'refract_smooth2', 'perf', 'perf_prev'].forEach((k) => { try { localStorage.removeItem('db_' + k); } catch (e) {} });
   const d = document.documentElement;
-  d.dataset.accent = 'green'; d.dataset.icons = 'color'; d.dataset.size = 'regular';
+  d.classList.remove('colourful'); d.dataset.accent = 'green'; d.dataset.icons = 'color'; d.dataset.size = 'regular';
   step(() => applyTheme(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   step(() => renderAccentPicker());
   step(() => { setSwitchId('sw-mono', false); setSwitchId('sw-refract', true); });
@@ -1744,7 +1825,7 @@ function setState(s) {
   S = s; stateSeq++; clockSkew = s.now - Date.now() / 1000; online = true;
   const needed = !!s.setup?.needed;   // an older server says nothing about it
   if (needed !== (location.pathname === '/setup')) { location.replace(needed ? '/setup' : '/'); return; }   // it was set up, or reset, somewhere else
-  if (needed) { if (!settingUp) { settingUp = true; startSetup(); } return; }
+  if (needed) { if (!settingUp) { settingUp = true; setMood('cool', true); startSetup(); } return; }
   render();
 }
 
@@ -1830,6 +1911,7 @@ function renderStatus() {
   $('#hero-bell').classList.toggle('paused', S.paused);
   const missing = S.speakers.filter(s => s.enabled && !s.online && s.state !== 'connecting').length;
   $('#badge-speakers').classList.toggle('hidden', !missing);
+  if (online) setMood(missing ? 'off' : S.speakers.some(s => s.enabled && s.state === 'connecting') ? '' : 'cool');   // Connecting: too early to say
 }
 
 function renderHome() {
@@ -2272,7 +2354,7 @@ async function addSpeaker(target) {
   const KW = { 'row-enabled': 'off on disable enable', 'pause-grid': 'snooze do not disturb dnd mute', 'sel-pause': 'snooze do not disturb dnd mute', 'row-quiet': 'night sleep silence schedule dnd',
     'set-volume': 'loud level', 'row-webhook': 'url link unifi http address protect', 'token-input': 'password secret key security',
     'host-input': 'ip address network server', 'set-other': 'spotify youtube apps music', 'set-debounce': 'double duplicate repeat',
-    'sw-dark': 'dark light mode theme appearance', 'accent-picker': 'colour color accent appearance', 'tint-range': 'blur tint clear glass appearance', 'seg-perf': 'webgl liquid refraction performance quality classic appearance',
+    'seg-theme': 'dark light mode colour color colourful colorful appearance', 'seg-ctone': 'dark light mode color colorful theme appearance', 'accent-picker': 'colour color accent appearance', 'tint-range': 'blur tint clear glass appearance', 'seg-perf': 'webgl liquid refraction performance quality classic appearance',
     'sw-refract': 'refraction lens bend glass', 'sw-mono': 'monochrome icons grey',
     'snd-upload': 'mp3 add file', 'set-zone': 'timezone clock city world map', 'up-sub': 'version new upgrade github', 'sw-demo': 'try pretend test', 'bk-export': 'save download file', 'bk-sub': 'restore upload file', 'add-input': 'new ip', 'seg-size': 'text font bigger smaller display size appearance' };
   let index = [], open = false;
@@ -3558,7 +3640,7 @@ void main(){
     const retake = () => this.retake();
     new MutationObserver(() => {
       // anything that changes how the pages look (accent, icons, size, theme) makes every stored picture out of date
-      const d0 = document.documentElement.dataset, pk = [d0.accent, d0.icons, d0.size, this.isDark() ? 1 : 0].join('|');
+      const d0 = document.documentElement.dataset, pk = [d0.accent, d0.icons, d0.size, this.isDark() ? 1 : 0, colourful() ? mood : ''].join('|');
       if (pk !== this.picKey) { this.picKey = pk; this.gen++; }
       this.sync(); clearTimeout(this.rootT); this.rootT = setTimeout(() => this.recap(), 460);
       // dark ↔ light: the old glass would be the wrong theme until the new picture is ready, so it fades out meanwhile
@@ -3630,7 +3712,7 @@ void main(){
       });
       this.mo.observe($i('app-main'), { subtree: true, childList: true, attributes: true, characterData: true, attributeOldValue: true, characterDataOldValue: true });
       this.wasDark = document.documentElement.classList.contains('dark');
-      { const d1 = document.documentElement.dataset; this.picKey = [d1.accent, d1.icons, d1.size, this.wasDark ? 1 : 0].join('|'); }
+      { const d1 = document.documentElement.dataset; this.picKey = [d1.accent, d1.icons, d1.size, this.wasDark ? 1 : 0, colourful() ? mood : ''].join('|'); }
       this.hotUntil = 0;
       if (!this.listening) { this.listening = true; this.listen(); }
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this.retake());
@@ -3657,7 +3739,7 @@ async function poll() {
   try {
     const s = await api('GET', '/api/state');
     if (seq === stateSeq) setState(s);   // otherwise something was saved meanwhile, and its answer is newer than this one
-  } catch (e) { online = false; render(); }
+  } catch (e) { online = false; setMood('off'); render(); }
   finally {
     polling = false;
     const fast = Date.now() < fastUntil || (S && S.speakers.some(s => s.busy));
@@ -3668,6 +3750,8 @@ async function poll() {
 /* ============================== BOOT ============================== */
 // Safari and iOS used to start on Classic. Once per device they are moved to the real thing; Glass Quality still chooses
 if (LITE && sget('db_engine_v4', '') !== '1') { sset('db_perf', 'high'); sset('db_refract', '1'); sset('db_engine_v4', '1'); }
+initSeg($i('seg-theme'), currentTheme(), setTheme);
+initSeg($i('seg-ctone'), colourTone(), setTone);
 applyTheme(sget('db_theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 // follow the system theme until a theme has been picked here
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', (e) => { if (sget('db_theme', null) === null) applyTheme(e.matches ? 'dark' : 'light'); });
@@ -3995,7 +4079,6 @@ function startSetup() {
     sound: st.sound,
     useToken: again ? !!st.token : true, token: st.token || newToken(), host: inDocker ? location.hostname : S.host_ip,
     quiet: { enabled: st.quiet.enabled, start: st.quiet.start, end: st.quiet.end }, timezone: st.timezone || deviceZone(),
-    look: html.classList.contains('dark') ? 'dark' : 'light',
   };
   const chosen = (d) => d.speakers.filter((x) => x.on);
   const url = (d) => `http://${d.host.trim() || S.host_ip}:${S.port}/doorbell${d.useToken ? `?token=${d.token}` : ''}`;
@@ -4100,9 +4183,14 @@ function startSetup() {
   const theme = {
     id: 'theme', title: 'Theme', text: 'How the app looks on this device. Every phone, tablet and computer can have its own.',
     skip: { to: 'ready', label: 'Skip the Rest' },
-    body: () => `<div class="card overflow-hidden iconed"><div class="row block"><span class="row-lead">${wizTile('moon', '#3a3a3c')}<span class="row-label">Theme</span></span><div class="seg" id="setup-theme" style="--n:2"><span class="seg-thumb"></span><button data-v="light">Light</button><button data-v="dark">Dark</button></div></div>
+    body: () => `<div class="card overflow-hidden iconed"><div class="row block"><span class="row-lead">${wizTile('moon', '#3a3a3c')}<span class="row-label">Theme</span></span><div class="seg" id="setup-theme" style="--n:3"><span class="seg-thumb"></span><button data-v="light">Light</button><button data-v="dark">Dark</button><button data-v="colourful">Colourful</button></div></div>
+      ${colourful() ? `<div class="row block"><span class="row-lead">${wizTile('palette', '#2f7cf6')}<span class="row-label">Colourful Style</span></span><div class="seg" id="setup-tone" style="--n:2"><span class="seg-thumb"></span><button data-v="light">Light</button><button data-v="dark">Dark</button></div></div>` : ''}
       <div class="row block"><span class="row-lead"><span class="tile">${svg('palette')}</span><span class="row-label">Accent Colour</span></span><div class="swatches" role="radiogroup" aria-label="Accent Colour">${ACCENTS.map(([k, c]) => `<button class="swatch" style="--c:${c}" role="radio" aria-checked="${k === (html.dataset.accent || 'green')}" aria-label="${k}" data-do="accent:${k}"></button>`).join('')}</div></div></div>`,
-    drawn: (root, d) => initSeg($i('setup-theme'), d.look, (v) => { d.look = v; sset('db_theme', v); applyTheme(v); }),
+    drawn: (root) => {
+      // drawn again once the segment has glided over: Colourful has a row of its own
+      initSeg($i('setup-theme'), currentTheme(), (v) => { setTheme(v); setTimeout(() => root.dispatchEvent(new Event('wizarddraw')), canAnimate() ? 300 : 0); });
+      if ($i('setup-tone')) initSeg($i('setup-tone'), colourTone(), setTone);
+    },
     actions: { accent(k) { setAccent(k); } },
   };
   const ready = {

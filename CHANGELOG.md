@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.0
+
+- **A Colourful theme**, next to Light and Dark, in the settings and in the setup. The page takes a soft shade of your accent colour, in all
+  ten colours, and the buttons and icons are toned down to match. It has a Light and a Dark style.
+- While a speaker is offline, or the server can't be reached, the Colourful page fades to grey, and back when all is well.
+- Dark Mode's switch became the Theme row. What you chose before is kept.
+
 ## 3.3.2
 
 - **A simpler top bar:** the moon button is gone. It looked like a theme switch but paused the doorbell, and the Home page already does that.

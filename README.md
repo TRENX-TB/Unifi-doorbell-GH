@@ -44,7 +44,7 @@ scripts, or anything else that can call a web address · Docker, Docker Compose 
 - **A setup page** on the first start finds your speakers and shows how to connect the doorbell.
 - **Made for iPhone and iPad:** a floating tab bar at the bottom on a phone; tabs along the top and two columns on an iPad or computer. Add it
   to your Home Screen and it opens like an app.
-- **Liquid Glass:** see-through bars, buttons and menus in the style of iOS 27, in Light and Dark, with ten accent colours. Under
+- **Liquid Glass:** see-through bars, buttons and menus in the style of iOS 27, in Light, Dark and Colourful, with ten accent colours. Under
   **Appearance** you choose how clear the glass is, simpler glass for older devices, coloured or monochrome icons, and the size.
 - **Backup and reset:** save your speakers, chimes and settings to a file, or start again.
 - **Tells you about new versions** (and can be told not to). It never updates itself.
