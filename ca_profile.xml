@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Who publishes this repository, for Unraid's Community Apps. The app itself is described in unraid/doorbell.xml -->
 <CommunityApplications>
-  <Profile>Hi, I'm TRENX. I make small, tidy home apps for my own Unraid server and share the ones that others may find useful.</Profile>
+  <Profile>Hi, I'm TRENX-TB. I make small, self-hosted apps for things I use. No cloud, no accounts, and easy to use from a phone</Profile>
   <Icon>https://raw.githubusercontent.com/TRENX-TB/Unifi-doorbell-GH/main/static/icons/unraid.png</Icon>
   <WebPage>https://github.com/TRENX-TB</WebPage>
 </CommunityApplications>
